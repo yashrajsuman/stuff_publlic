@@ -1,0 +1,548 @@
+# Milestone 6.1: Performance Bottleneck Investigation and Safe Action Batching
+
+Continue the existing Milestone 6 implementation.
+
+Do not start Milestone 7 or implement frontend functionality.
+
+The latest implementation reports:
+
+- 79 regression tests passed.
+- 1 test skipped.
+- Two baseline trials averaged 49.18 seconds.
+- Two initial optimized trials averaged 39.64 seconds.
+- Final real-provider execution took 48.98 seconds.
+- Two browser actions were executed.
+- Four API requests were made.
+- Both local website outcomes were independently recorded.
+- Multi-action plans are parsed and bounded.
+- Visual checkpoints currently replan after every interaction.
+- Click-to-type and keyboard batching remain disabled.
+- Benchmark coverage is incomplete.
+- Some baseline stage timings are unavailable.
+
+The primary objective is to identify the actual performance bottlenecks and complete the remaining optimization functionality.
+
+## 1. Inspect existing implementation
+
+Inspect the complete repository, particularly:
+
+- Agent orchestrator.
+- Action generation service.
+- Action queue.
+- Visual checkpoint engine.
+- Observation scheduler.
+- Stale action guard.
+- CDP client.
+- Screenshot service.
+- Continuous observation service.
+- Terra Responses-style API adapter.
+- Outcome verification service.
+- Performance profiler.
+- Benchmark runner.
+
+Inspect existing benchmark reports under `backend/benchmarks/`.
+
+Do not unnecessarily rewrite existing working components.
+
+Preserve the current API configuration and authentication implementation.
+
+## 2. Technical constraints
+
+Continue using:
+
+- Python 3.14.
+- AsyncIO.
+- HTTPX.
+- Pydantic.
+- OpenCV.
+- NumPy.
+- Pillow.
+- Direct CDP communication.
+- Microsoft Edge.
+- Existing image-and-text vision API.
+
+Do not use:
+
+- Selenium.
+- Playwright.
+- Puppeteer.
+- WebDriver.
+- PyAutoGUI.
+- DOM-based element identification.
+- XPath or CSS selectors.
+- Accessibility trees.
+- JavaScript-based element discovery.
+- JavaScript-based focus inspection.
+
+Browser understanding and target identification must remain screenshot-based.
+
+Do not assume that the vision API supports video input, streaming inference, native computer-use tools or function calling.
+
+## 3. Investigate the 48.98-second execution time
+
+Instrument the complete task lifecycle using `time.perf_counter_ns()` or an equivalent monotonic high-resolution clock.
+
+Record actual start and end timestamps for:
+
+- Browser process startup.
+- Browser debugging endpoint discovery.
+- WebSocket connection.
+- Browser target attachment.
+- Initial navigation.
+- Observation service startup.
+- Screenshot acquisition.
+- Image decoding.
+- Image resizing.
+- JPEG encoding.
+- Base64 encoding.
+- Prompt construction.
+- HTTP connection establishment where observable.
+- API request and response duration.
+- API retry delays.
+- Response parsing.
+- Action validation.
+- Safety validation.
+- Stale-action screenshot acquisition.
+- Stale-action comparison.
+- Action queue waiting.
+- CDP input execution.
+- Post-action observation.
+- Visual stability waiting.
+- Verification inference.
+- Evidence persistence.
+- Browser shutdown.
+- Temporary profile cleanup.
+
+Assign a unique correlation identifier to every task, inference request and action.
+
+Distinguish wall-clock duration from overlapping asynchronous operations.
+
+Identify the actual critical path.
+
+Do not estimate missing durations using previously measured API latency.
+
+## 4. Execution timeline reporting
+
+Create a structured timeline for each benchmark run.
+
+Example:
+
+```json
+{
+  "task_id": "benchmark-001",
+  "total_duration_ms": 48980,
+  "events": [
+    {
+      "stage": "browser_startup",
+      "start_offset_ms": 0,
+      "duration_ms": 0
+    },
+    {
+      "stage": "llm_inference",
+      "request_id": "request-001",
+      "start_offset_ms": 0,
+      "duration_ms": 0
+    }
+  ]
+}
+```
+
+The zero values above are schema examples only.
+
+Populate all measurements using actual runtime instrumentation.
+
+Generate:
+
+```text
+benchmarks/
+    timeline.json
+    timeline.csv
+    bottleneck_analysis.md
+```
+
+Report the largest contributors to task duration.
+
+Separate browser initialization, active execution and resource cleanup.
+
+## 5. Identify unnecessary waiting
+
+Inspect the execution path for:
+
+- Fixed `asyncio.sleep()` calls.
+- Repeated page-load waits.
+- Excessive visual stability windows.
+- Repeated screenshot acquisition.
+- Duplicate inference requests.
+- Repeated verification requests.
+- Sequential operations that could safely overlap.
+- Unnecessary browser lifecycle waits.
+- Excessive temporary profile cleanup delays.
+- Lock contention.
+- Blocking synchronous operations inside asynchronous functions.
+
+Replace unnecessary fixed delays with bounded event-driven synchronization.
+
+Do not remove waits that are required for correctness.
+
+Do not interpret visual stability as proof of network completion.
+
+## 6. Optimize screenshot acquisition
+
+Inspect how often `Page.captureScreenshot` is called during a single action cycle.
+
+Determine whether the same browser state is being captured multiple times unnecessarily.
+
+Implement an observation reuse policy based on:
+
+- Browser target identity.
+- Navigation generation.
+- Viewport compatibility.
+- Observation timestamp.
+- Interaction context.
+- Visual state changes.
+- Screenshot coordinate safety.
+
+Reuse an existing screenshot only when its freshness and coordinate compatibility are established.
+
+Do not reuse stale screenshots merely to improve performance.
+
+Do not use unsafe screencast frames as coordinate references.
+
+Record the number of screenshot acquisitions per action and their total latency.
+
+## 7. Implement compound visual actions
+
+Instead of treating every low-level mouse and keyboard event as a separate AI decision, introduce typed compound actions for predictable interactions.
+
+Example:
+
+```json
+{
+  "frame_id": 101,
+  "action": {
+    "action": "click_and_type",
+    "x": 420,
+    "y": 310,
+    "text": "example"
+  },
+  "target": "Username input field"
+}
+```
+
+Secret-reference example:
+
+```json
+{
+  "frame_id": 102,
+  "action": {
+    "action": "click_and_type_secret",
+    "x": 420,
+    "y": 380,
+    "secret_ref": "TEST_PASSWORD"
+  },
+  "target": "Password input field"
+}
+```
+
+Implement these as validated compound operations that reuse existing CDP input actions.
+
+Do not introduce arbitrary model-generated CDP commands.
+
+Support:
+
+- `click_and_type`
+- `click_and_type_secret`
+- `click_select_all_and_type`
+
+A compound action represents one proposed interaction, not guaranteed website success.
+
+## 8. Screenshot-based focus validation
+
+Investigate whether visual evidence can establish input focus sufficiently reliably for controlled batching.
+
+Potential visual indicators include:
+
+- Visible input caret.
+- Focus outline.
+- Border color change.
+- Focus ring.
+- Input highlighting.
+- Previously observed interaction context.
+
+Use region-specific screenshot comparisons before and after clicking an input.
+
+Account for blinking carets and delayed rendering.
+
+Do not assume that every focused input has visible focus styling.
+
+Do not assume that a border change necessarily proves focus.
+
+Implement confidence-based focus evidence with outcomes:
+
+```text
+FOCUS_SUPPORTED
+FOCUS_UNCERTAIN
+FOCUS_REJECTED
+```
+
+Only continue a compound typing operation when the interaction context is sufficiently supported and the action is authorized.
+
+If focus is uncertain:
+
+- Stop the compound operation.
+- Capture a fresh coordinate-safe screenshot.
+- Return to model inference or request human assistance.
+
+Do not bypass existing safeguards to enable batching.
+
+For secret entry, require stricter validation and use only authorized synthetic credentials during tests.
+
+If reliable screenshot-only focus validation cannot be achieved, keep batching disabled for those cases and report the limitation explicitly.
+
+## 9. Safe compound action executor
+
+Implement a compound action executor using existing browser action execution services.
+
+Conceptual flow:
+
+```text
+Validate compound action
+        |
+Validate original observation
+        |
+Validate target coordinates
+        |
+Dispatch click
+        |
+Observe target region
+        |
+Evaluate interaction context
+        |
+Check safety and cancellation
+        |
+Dispatch text if sufficiently supported
+        |
+Capture resulting observation
+```
+
+All browser input must remain serialized.
+
+Do not allow another browser action to interrupt an active compound operation.
+
+If any precondition fails, invalidate the remaining operation.
+
+Record partial execution accurately.
+
+A successful click followed by rejected typing must not be reported as a successful compound action.
+
+## 10. Improve action plan continuation
+
+Inspect why the current visual checkpoint engine requests replanning after every interaction.
+
+Distinguish between:
+
+- Predictable local visual changes.
+- Expected input changes.
+- Unexpected layout changes.
+- Navigation.
+- Modal appearance.
+- Scroll position changes.
+- Browser target changes.
+
+Allow bounded plan continuation only when required preconditions remain supported.
+
+Do not continue coordinate-based actions after significant layout changes without fresh visual grounding.
+
+Keep the maximum plan size at three actions initially.
+
+Do not execute terminal completion actions without required final verification.
+
+## 11. Optimize inference scheduling
+
+Preserve one action-producing inference request in flight per browser session.
+
+Ensure that:
+
+- Continuous browser observation remains active during inference.
+- Image preparation does not block the CDP receiver.
+- Duplicate requests are suppressed.
+- Cancelled task responses are discarded.
+- Outdated responses are invalidated.
+- HTTP connections are reused.
+- No unnecessary model requests are made for deterministic substeps of approved compound actions.
+
+Measure whether actual API latency has increased compared with the earlier 3.10-second measurement.
+
+Report latency separately for action generation and outcome verification.
+
+## 12. Optimize final verification
+
+Inspect the four API requests used for the two-action workflow.
+
+Identify the purpose of each request.
+
+Classify requests as:
+
+- Action generation.
+- Completion proposal.
+- Dedicated outcome verification.
+- Corrective retry.
+- Recovery.
+- Historical evidence verification.
+
+Determine whether unnecessary requests can be eliminated.
+
+Consider allowing an action proposal to indicate that its expected outcome would satisfy the remaining objective.
+
+After executing that action, perform the required dedicated visual verification directly when appropriate.
+
+If verification fails, resume normal autonomous action generation.
+
+Do not eliminate required verification merely to reduce request count.
+
+Do not mark a task successful based solely on CDP dispatch.
+
+## 13. Complete benchmark scenario coverage
+
+Extend the benchmark runner to support:
+
+1. Two-button status and notification workflow.
+2. Successful login.
+3. Invalid login.
+4. Multi-field form completion.
+5. Checkbox and dropdown interaction.
+6. Navigation and scrolling.
+7. Temporary notification verification.
+8. Unexpected modal appearance.
+9. Continuously animated interface.
+10. Inputs without visible focus indicators.
+
+Use synthetic credentials and controlled local websites.
+
+Use independent server-side assertions to verify actual website outcomes during integration tests.
+
+The autonomous agent itself must not receive those assertions, hidden application state, element selectors or predefined interaction coordinates.
+
+## 14. Benchmark comparison
+
+Run equivalent baseline and optimized configurations.
+
+Use:
+
+- Identical browser settings.
+- Identical viewport dimensions.
+- Identical model configuration.
+- Identical task instructions.
+- Identical test websites.
+- Identical verification requirements.
+- Fresh isolated browser state.
+- Configurable real API request budgets.
+
+Alternate baseline and optimized runs where practical to reduce the effect of changing API latency.
+
+Report unsuccessful runs as well as successful runs.
+
+Measure cold browser startup separately from active task execution.
+
+Compare:
+
+- Total task duration.
+- Active execution duration.
+- Browser startup duration.
+- Browser cleanup duration.
+- API requests per task.
+- API latency per request.
+- Screenshot count.
+- Observation waiting duration.
+- Executed compound actions.
+- Low-level CDP actions.
+- Replanning count.
+- Task success rate.
+- Independently verified outcomes.
+
+Do not claim statistically reliable improvement from a small benchmark sample.
+
+## 15. Configuration
+
+Add independently configurable feature flags:
+
+```env
+DETAILED_TIMELINE_ENABLED=true
+COMPOUND_ACTIONS_ENABLED=false
+VISUAL_FOCUS_VALIDATION_ENABLED=true
+OPTIMIZED_COMPLETION_VERIFICATION_ENABLED=false
+OBSERVATION_REUSE_ENABLED=false
+```
+
+Keep experimental optimizations disabled by default until validated.
+
+Allow the benchmark runner to enable each optimization independently.
+
+Preserve backward compatibility with existing configuration.
+
+## 16. Testing requirements
+
+Preserve the existing 79 passing regression tests.
+
+Add tests covering:
+
+- Complete execution timeline generation.
+- Accurate timing calculations.
+- Overlapping asynchronous operations.
+- Compound action validation.
+- Compound action partial failures.
+- Focus-supported input interaction.
+- Inputs without visible focus indicators.
+- Incorrect focus detection.
+- Unexpected modal appearance after clicking.
+- Secret-entry restrictions.
+- Cancellation between compound substeps.
+- Stale observation rejection.
+- Safe screenshot reuse.
+- Plan continuation.
+- Plan invalidation.
+- Optimized completion verification.
+- Independent website outcome verification.
+
+Run deterministic mock-provider tests and real Edge integration tests.
+
+Run separately configured real-provider benchmarks.
+
+Do not report mock execution as real AI execution.
+
+## 17. Acceptance criteria
+
+Milestone 6.1 is complete when:
+
+- The actual causes of the approximately 49-second execution time are identified using runtime measurements.
+- A complete execution timeline is available.
+- Unnecessary waiting and redundant operations are reduced where safely possible.
+- Compound actions work for supported visual interaction contexts.
+- Unsupported focus situations safely fall back to normal execution.
+- Eligible multi-action plans can continue without unnecessary model requests.
+- Required final verification remains intact.
+- Benchmark coverage includes multiple realistic workflows.
+- Baseline and optimized runs use equivalent verification requirements.
+- Actual performance improvements or remaining bottlenecks are documented.
+- Existing safety and cancellation mechanisms remain functional.
+- Regression tests pass.
+
+Do not guarantee a specific execution speed.
+
+Do not weaken safety checks to achieve better benchmark numbers.
+
+Implement actual working code and report measured results.
+
+Do not start frontend development.
+
+At the end, provide a detailed report containing:
+
+- Root causes of the original performance bottleneck.
+- Stage-by-stage execution timings.
+- Before-and-after task duration.
+- Before-and-after API request counts.
+- Compound action success and rejection counts.
+- Independent website outcome verification.
+- Regression test results.
+- Real-provider benchmark results.
+- Remaining technical limitations.
