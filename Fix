@@ -1,0 +1,70 @@
+# Milestone 1 — Resolve Live CDP Execution Failure
+
+Milestone 1 has been implemented and 21 automated tests passed. However, real browser navigation and screenshot capture remain unverified.
+
+Microsoft Edge version 156.0.4314.80 terminates with Windows exception code 0x80000003 when a Page-domain CDP command such as Page.enable is issued.
+
+Investigate and resolve this issue before implementing subsequent milestones.
+
+## Debugging requirements
+
+1. Inspect the existing browser session manager, CDP client, target discovery, navigation service and screenshot service.
+
+2. Create a minimal standalone diagnostic script independent of the existing application architecture.
+
+3. Launch Microsoft Edge using only essential arguments:
+   - --remote-debugging-port=0
+   - --user-data-dir with a unique temporary directory
+   - about:blank
+
+4. Capture browser stdout, stderr, process exit code and available crash diagnostics.
+
+5. Verify the debugging endpoint using /json/version and /json/list.
+
+6. Distinguish between browser-level and page-level WebSocket endpoints.
+
+7. Test the following CDP commands independently using fresh browser sessions where necessary:
+
+   - Browser.getVersion
+   - Target.getTargets
+   - Page.enable
+   - Page.getLayoutMetrics
+   - Page.navigate
+   - Page.captureScreenshot
+
+8. Test whether Page.captureScreenshot and Page.navigate work without explicitly calling Page.enable.
+
+9. Test browser-level WebSocket communication using Target.attachToTarget with flatten=true and send Page-domain commands using the returned sessionId.
+
+10. Compare direct page-target WebSocket communication against browser-level flattened session communication.
+
+11. Test both headed and headless browser modes.
+
+12. If Google Chrome is installed, repeat the same diagnostic procedure using Chrome to determine whether the issue is Edge-specific.
+
+13. Investigate whether the Codex execution environment, enterprise browser policies or process restrictions are contributing to the browser termination. Do not disable organizational security controls.
+
+14. Identify the root cause where possible using actual diagnostic evidence rather than assumptions.
+
+15. Apply the necessary fixes to the existing implementation without unnecessarily rewriting working components.
+
+## Constraints
+
+- Do not use Selenium, Playwright, Puppeteer or WebDriver.
+- Continue using direct CDP communication.
+- Do not disable browser sandboxing or security protections.
+- Do not replace real browser execution with mocked responses.
+- Do not implement Milestone 2 yet.
+
+## Acceptance criteria
+
+- Launch a real Edge or Chrome browser.
+- Establish a persistent CDP WebSocket connection.
+- Successfully execute Page-domain commands.
+- Navigate to https://example.com.
+- Capture a real browser viewport screenshot.
+- Save and verify the screenshot.
+- Terminate the browser gracefully.
+- Pass existing automated tests.
+
+Report the diagnostic results, identified root cause if established, applied fixes and actual live execution results. If Edge remains incompatible but Chrome works, implement Chrome as a configurable alternative and clearly document the Edge limitation.
