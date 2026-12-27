@@ -1,0 +1,1125 @@
+# Milestone 7.1: FastAPI Backend and Autonomous Agent API Integration
+
+Extend the existing Milestones 1–6.2 implementation by exposing the autonomous browser agent through a production-oriented local FastAPI backend.
+
+Inspect the existing repository before implementation.
+
+Reuse the existing agent orchestrator, task manager, browser runtime, CDP client, observation service, action generation service, verification service, safety controller, evidence service and performance metrics.
+
+Do not unnecessarily rewrite existing working components.
+
+## 1. Existing implementation status
+
+The current repository contains:
+
+- Direct CDP browser communication.
+- Coordinate-based browser actions.
+- Continuous browser observation.
+- Vision LLM integration.
+- Autonomous execution loop.
+- Task state management.
+- Action validation and recovery.
+- Visual outcome verification.
+- Performance profiling.
+- Persistent Edge runtime.
+- Isolated browser contexts.
+- Limited execution-state inspection.
+- Compound click-and-type actions.
+
+The latest Edge-enabled regression suite reports 96 passing tests and two skipped tests.
+
+The real-provider multi-field workflow passed with two compound actions, four API requests and 15 screenshots in 26.46 seconds.
+
+Known limitations:
+
+- Some real-provider tasks fail visual completion verification despite independently recorded website interactions.
+- The login workflow stopped for human review.
+- Persistent runtime and compound actions remain opt-in.
+- Broader performance benchmarking remains incomplete.
+
+Preserve these limitations explicitly. Do not weaken safety or verification to make API demonstrations succeed.
+
+## 2. Technology stack
+
+Use:
+
+- Python 3.14.
+- FastAPI.
+- Uvicorn.
+- AsyncIO.
+- Pydantic.
+- Existing HTTPX integration.
+- Existing direct CDP infrastructure.
+- Existing Terra Responses-style API adapter.
+- Microsoft Edge.
+- Python standard logging.
+
+Verify dependency compatibility with the current Python environment.
+
+Do not use Selenium, Playwright, Puppeteer, WebDriver or PyAutoGUI.
+
+Do not implement Angular or WebSocket streaming in this milestone.
+
+## 3. Backend architecture
+
+Implement the following architecture:
+
+```text
+HTTP Client
+     |
+FastAPI Application
+     |
+API Routers
+     |
+Application Services
+     |
+Existing Task Manager
+     |
+Existing Agent Orchestrator
+     |
+Browser Runtime + Vision LLM
+```
+
+Maintain separation between:
+
+- HTTP transport.
+- Application lifecycle.
+- Task management.
+- Browser execution.
+- LLM communication.
+- Evidence persistence.
+- Performance reporting.
+
+API routers must not directly execute CDP commands or communicate with the LLM.
+
+## 4. FastAPI application
+
+Create or extend:
+
+```text
+backend/
+    app/
+        main.py
+        api/
+            dependencies.py
+            exception_handlers.py
+            routers/
+                health.py
+                tasks.py
+                browser.py
+                evidence.py
+                metrics.py
+```
+
+Create the FastAPI application using an application factory where appropriate.
+
+Configure:
+
+- Application title.
+- API version.
+- OpenAPI documentation.
+- Structured exception handling.
+- Request validation.
+- Request correlation identifiers.
+- Application lifespan management.
+
+Expose versioned endpoints under:
+
+```text
+/api/v1
+```
+
+Keep the implementation modular.
+
+## 5. Application lifespan management
+
+Use FastAPI's lifespan context manager.
+
+Initialize application-scoped services during startup.
+
+Conceptual implementation:
+
+```python
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    services = await initialize_services()
+
+    app.state.services = services
+
+    try:
+        yield
+    finally:
+        await shutdown_services(services)
+```
+
+Manage:
+
+- Persistent browser runtime.
+- Task manager.
+- LLM provider.
+- HTTP connection pool.
+- Evidence service.
+- Background cleanup tasks.
+- Runtime health monitoring.
+
+Do not create a new LLM HTTP client for every API request.
+
+Do not launch a new browser for every HTTP request.
+
+Support configurable browser startup behavior:
+
+- Eager startup.
+- Lazy startup when the first task is created.
+
+If browser initialization fails, expose the failure through health information and task results.
+
+During application shutdown:
+
+1. Stop accepting new tasks.
+2. Cancel or safely terminate active tasks.
+3. Stop browser observation.
+4. Dispose active browser contexts.
+5. Close CDP connections.
+6. Shut down the owned browser runtime.
+7. Close the LLM provider.
+8. Complete or report pending cleanup operations.
+
+Do not terminate unrelated browser processes.
+
+## 6. Application service container
+
+Create:
+
+```text
+app/core/service_container.py
+```
+
+Implement a typed service container responsible for holding shared application services.
+
+Example:
+
+```python
+@dataclass
+class ApplicationServices:
+    task_manager: TaskManager
+    browser_runtime: BrowserRuntime
+    llm_provider: VisionLLMProvider
+    evidence_service: EvidenceService
+```
+
+Adapt this structure to existing interfaces.
+
+Use FastAPI dependency injection to retrieve services.
+
+Avoid creating independent global service instances inside individual routers.
+
+## 7. Task creation API
+
+Implement:
+
+```http
+POST /api/v1/tasks
+```
+
+Example request:
+
+```json
+{
+  "url": "http://localhost:8080/login",
+  "instruction": "Login using the configured test credentials and verify that the dashboard appears.",
+  "browser": "edge",
+  "max_steps": 30,
+  "timeout_seconds": 300,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "execution_mode": "autonomous"
+}
+```
+
+Reuse existing task configuration models wherever possible.
+
+Support:
+
+- Target URL.
+- Natural language instruction.
+- Browser type.
+- Viewport dimensions.
+- Maximum execution steps.
+- Task timeout.
+- Inference request budget.
+- Recovery budget.
+- Execution mode.
+- Explicitly authorized secret references.
+- Evidence retention configuration.
+
+Validate:
+
+- HTTP or HTTPS URL.
+- Instruction length.
+- Supported browser type.
+- Viewport bounds.
+- Maximum task duration.
+- Maximum action budget.
+- Allowed navigation origins.
+- Secret-reference authorization.
+
+Do not accept arbitrary CDP commands, Python code, JavaScript code or shell commands through the task API.
+
+Derive default allowed origins from the authorized target URL.
+
+Do not silently authorize unrelated external origins.
+
+Return HTTP 202 Accepted when the task is successfully scheduled.
+
+Example response:
+
+```json
+{
+  "task_id": "generated-uuid",
+  "status": "CREATED",
+  "created_at": "ISO-8601 timestamp",
+  "status_url": "/api/v1/tasks/generated-uuid"
+}
+```
+
+The HTTP request must return without waiting for the autonomous task to finish.
+
+## 8. Asynchronous task execution
+
+Integrate the existing task manager with managed AsyncIO background tasks.
+
+Maintain references to active execution tasks.
+
+Do not run the complete autonomous workflow inside the HTTP request handler.
+
+Do not create unmanaged fire-and-forget background tasks.
+
+Conceptual flow:
+
+```text
+POST /tasks
+      |
+Validate request
+      |
+Create task record
+      |
+Schedule autonomous execution
+      |
+Return task ID immediately
+      |
+Background orchestrator continues
+```
+
+For V1, support one active autonomous task at a time.
+
+Return HTTP 409 Conflict when another task is active and concurrent execution is unsupported.
+
+Ensure task creation and active-task reservation are atomic.
+
+Prevent simultaneous HTTP requests from bypassing the concurrency restriction.
+
+Do not hold the task manager lock for the entire autonomous execution duration.
+
+## 9. Task status API
+
+Implement:
+
+```http
+GET /api/v1/tasks/{task_id}
+```
+
+Return structured task information.
+
+Example:
+
+```json
+{
+  "task_id": "generated-uuid",
+  "status": "THINKING",
+  "instruction": "Login and verify dashboard",
+  "current_url": "http://localhost:8080/login",
+  "created_at": "ISO-8601 timestamp",
+  "started_at": "ISO-8601 timestamp",
+  "completed_at": null,
+  "progress": {
+    "executed_actions": 3,
+    "inference_requests": 4,
+    "verification_requests": 0,
+    "rejected_proposals": 0,
+    "recovery_attempts": 0
+  },
+  "current_action": {
+    "type": "click",
+    "target": "Sign In button"
+  },
+  "error": null
+}
+```
+
+Populate actual runtime values.
+
+Do not fabricate completion percentages.
+
+Expose current state and measurable progress instead.
+
+Return HTTP 404 for unknown task identifiers.
+
+Do not expose raw API credentials, secret values, provider authorization headers or internal browser debugging URLs.
+
+## 10. Task listing API
+
+Implement:
+
+```http
+GET /api/v1/tasks
+```
+
+Support:
+
+- Pagination.
+- Status filtering.
+- Creation-time sorting.
+- Configurable maximum page size.
+
+Return:
+
+```json
+{
+  "items": [],
+  "total": 0,
+  "limit": 20,
+  "offset": 0
+}
+```
+
+Reuse the existing in-memory task manager.
+
+Do not introduce a database in this milestone.
+
+Document that in-memory task state may be lost when the application restarts.
+
+Existing persisted execution evidence may remain available separately.
+
+## 11. Task control APIs
+
+Implement:
+
+```http
+POST /api/v1/tasks/{task_id}/pause
+POST /api/v1/tasks/{task_id}/resume
+POST /api/v1/tasks/{task_id}/cancel
+```
+
+Reuse the existing task control mechanisms.
+
+Pause:
+
+- Prevent new browser actions.
+- Safely handle an in-progress action.
+- Invalidate queued proposals where necessary.
+- Preserve the browser context.
+- Keep observation active where supported.
+
+Resume:
+
+- Validate the current task state.
+- Capture a fresh coordinate-safe observation.
+- Invalidate outdated action proposals.
+- Resume autonomous execution.
+
+Cancel:
+
+- Prevent new inference requests.
+- Prevent new browser actions.
+- Cancel outstanding inference where supported.
+- Discard late model responses.
+- Dispose the task browser context.
+- Preserve the persistent browser runtime if healthy.
+
+Return structured control results.
+
+Distinguish between a requested transition and a completed transition.
+
+Do not report a task as paused or cancelled until the corresponding state is established.
+
+Return HTTP 409 for invalid state transitions.
+
+## 12. Human assistance API
+
+Implement:
+
+```http
+GET /api/v1/tasks/{task_id}/assistance
+POST /api/v1/tasks/{task_id}/assistance/respond
+```
+
+When the existing safety controller requests human assistance, expose:
+
+- Assistance request identifier.
+- Reason.
+- Requested action.
+- Current task state.
+- Relevant screenshot reference.
+- Available response options.
+
+Example response request:
+
+```json
+{
+  "request_id": "assistance-uuid",
+  "decision": "approve"
+}
+```
+
+Support:
+
+- Approve.
+- Reject.
+- Cancel task.
+
+Approval must apply only to the specific pending action.
+
+Do not allow approval to authorize all subsequent sensitive actions.
+
+Invalidate approval if the target, browser state, action parameters or authorization context changes.
+
+Do not automatically approve safety-related actions.
+
+Do not implement unrestricted manual browser input in this milestone.
+
+If an assistance request requires direct human interaction that the current API cannot support, report that limitation.
+
+## 13. Task result API
+
+Implement:
+
+```http
+GET /api/v1/tasks/{task_id}/result
+```
+
+Return the existing task result in an API-safe format.
+
+Include:
+
+- Final task status.
+- Original instruction.
+- Final observed URL.
+- Verified objectives.
+- Missing evidence.
+- Verification status.
+- Total task duration.
+- Executed actions.
+- Inference requests.
+- Recovery attempts.
+- Final screenshot reference.
+- Failure reason where applicable.
+
+Maintain distinctions between:
+
+- Browser action dispatched.
+- Visual outcome observed.
+- Task objective verified.
+- Verification inconclusive.
+
+Do not mark tasks successful solely because CDP dispatch succeeded.
+
+Do not present the vision model's judgment as proof of hidden application state.
+
+## 14. Execution history API
+
+Implement:
+
+```http
+GET /api/v1/tasks/{task_id}/steps
+```
+
+Support pagination.
+
+Return sanitized execution steps containing:
+
+- Step number.
+- Timestamp.
+- Action type.
+- Target description.
+- Brief action justification.
+- Expected outcome.
+- Observed outcome.
+- Validation status.
+- Execution status.
+- API latency.
+- Browser execution latency.
+- Before screenshot reference.
+- After screenshot reference.
+- Recovery information.
+
+Do not return hidden model reasoning.
+
+Do not expose secret values or sensitive request payloads.
+
+## 15. Latest screenshot API
+
+Implement:
+
+```http
+GET /api/v1/tasks/{task_id}/screenshot
+```
+
+Return the latest authorized browser observation as:
+
+```text
+Content-Type: image/jpeg
+```
+
+or:
+
+```text
+Content-Type: image/png
+```
+
+Reuse the existing observation service and latest-frame buffer.
+
+Do not trigger a new CDP screenshot acquisition for every HTTP polling request when a suitable recent preview frame already exists.
+
+Preview frames do not need to be coordinate-safe because this endpoint is read-only.
+
+Do not use preview frames as executable action coordinates.
+
+Include appropriate metadata through response headers:
+
+- Frame identifier.
+- Capture timestamp.
+- Image dimensions.
+
+Use `Cache-Control: no-store` for sensitive browser observations.
+
+If no frame is available, return a structured unavailable response.
+
+For completed tasks, serve the authorized final evidence image where available.
+
+Do not implement continuous HTTP polling as the final live-streaming architecture.
+
+WebSocket streaming will be implemented in Milestone 7.2.
+
+## 16. Evidence APIs
+
+Implement:
+
+```http
+GET /api/v1/tasks/{task_id}/evidence
+GET /api/v1/tasks/{task_id}/evidence/{evidence_id}
+```
+
+Expose:
+
+- Initial screenshot.
+- Before-action screenshots.
+- After-action screenshots.
+- Final screenshot.
+- Verification evidence.
+- Execution reports.
+
+Use evidence identifiers rather than accepting arbitrary filesystem paths.
+
+Resolve evidence only within the authorized task's evidence directory.
+
+Prevent:
+
+- Path traversal.
+- Cross-task evidence access.
+- Symlink-based directory escape.
+- Arbitrary local file downloads.
+
+Do not expose the entire backend directory through static file serving.
+
+## 17. Performance metrics API
+
+Implement:
+
+```http
+GET /api/v1/tasks/{task_id}/metrics
+```
+
+Reuse existing performance metrics and profiler data.
+
+Return:
+
+- Total wall-clock duration.
+- Browser initialization duration.
+- Browser context creation duration.
+- Active execution duration.
+- Browser context disposal duration.
+- Inference request count.
+- Verification request count.
+- Average API latency.
+- Median API latency.
+- Maximum API latency.
+- Screenshot capture count.
+- Screenshot acquisition duration.
+- Executed compound actions.
+- Rejected compound actions.
+- Stale-action rejections.
+- Recovery attempts.
+- Observation waiting duration.
+- Token usage when available.
+
+Use null for unavailable measurements.
+
+Do not report missing metrics as zero.
+
+Do not add overlapping timing measurements together as wall-clock duration.
+
+## 18. Browser runtime APIs
+
+Implement:
+
+```http
+GET /api/v1/browser/status
+POST /api/v1/browser/start
+POST /api/v1/browser/stop
+```
+
+Return browser runtime information:
+
+```json
+{
+  "status": "READY",
+  "browser": "edge",
+  "persistent_runtime_enabled": true,
+  "active_contexts": 0,
+  "active_task_id": null,
+  "healthy": true
+}
+```
+
+Do not expose the raw CDP WebSocket endpoint.
+
+Do not expose browser debugging ports to remote clients.
+
+Prevent browser shutdown while an active task is running unless that task has been safely cancelled.
+
+Browser startup and shutdown must use existing runtime management services.
+
+## 19. Health endpoints
+
+Implement:
+
+```http
+GET /api/v1/health/live
+GET /api/v1/health/ready
+```
+
+Liveness indicates whether the FastAPI application is responsive.
+
+Readiness indicates whether the application can accept new task requests.
+
+Include component status for:
+
+- Task manager.
+- Browser runtime.
+- LLM configuration.
+- Evidence storage.
+- Background cleanup service.
+
+Do not make a paid LLM inference request for every health check.
+
+Distinguish configured provider availability from successfully verified provider connectivity.
+
+Return appropriate HTTP status codes for unhealthy or unavailable components.
+
+Support lazy browser initialization without incorrectly marking the application unhealthy.
+
+## 20. Internal event bus
+
+Create:
+
+```text
+app/events/
+    event_bus.py
+    event_models.py
+```
+
+Implement a transport-independent internal asynchronous event bus.
+
+This event bus will be consumed by the WebSocket layer in Milestone 7.2.
+
+Define event types:
+
+```text
+task.created
+task.started
+task.state_changed
+task.paused
+task.resumed
+task.cancelled
+task.completed
+task.failed
+
+agent.thinking
+agent.action_proposed
+agent.action_validated
+agent.action_rejected
+agent.action_started
+agent.action_completed
+agent.recovering
+
+verification.started
+verification.completed
+
+browser.started
+browser.stopped
+browser.context_created
+browser.context_disposed
+
+assistance.required
+assistance.resolved
+
+metrics.updated
+```
+
+Example event:
+
+```json
+{
+  "event_id": "generated-uuid",
+  "sequence": 42,
+  "type": "agent.action_completed",
+  "task_id": "task-uuid",
+  "timestamp": "ISO-8601 timestamp",
+  "payload": {
+    "action": "click",
+    "target": "Sign In button"
+  }
+}
+```
+
+Use bounded subscriber queues.
+
+Prevent slow consumers from blocking the autonomous execution engine.
+
+Preserve important lifecycle and assistance events.
+
+When event history overflows, expose an explicit gap or resynchronization mechanism.
+
+Do not transmit browser image bytes through the ordinary event bus.
+
+Do not implement WebSocket endpoints yet.
+
+## 21. Exception handling
+
+Create centralized API exception handlers.
+
+Use consistent error responses:
+
+```json
+{
+  "error": {
+    "code": "TASK_ALREADY_RUNNING",
+    "message": "Another autonomous task is currently active.",
+    "request_id": "request-uuid"
+  }
+}
+```
+
+Support appropriate HTTP status codes:
+
+- 400: Invalid operation.
+- 401: Missing or invalid authentication.
+- 403: Unauthorized operation.
+- 404: Resource not found.
+- 409: State conflict.
+- 422: Request validation failure.
+- 429: Resource or request limit exceeded.
+- 500: Internal server error.
+- 503: Required service unavailable.
+
+Do not expose stack traces, environment variables, credentials or internal provider responses to clients.
+
+Log detailed internal errors securely.
+
+## 22. Local API security
+
+The backend can control a real browser and transmit screenshots to an external vision provider.
+
+Implement local-first security.
+
+Default server binding:
+
+```text
+127.0.0.1:8000
+```
+
+Implement configurable API authentication using a locally configured application token.
+
+Keep this token separate from the LLM provider API key.
+
+Require authentication for task creation, browser control, task control, screenshots and evidence access.
+
+Use constant-time token comparison.
+
+Do not log authentication headers.
+
+Restrict CORS to explicitly configured Angular development origins.
+
+Do not use unrestricted wildcard CORS.
+
+Do not expose the backend publicly without additional authentication, authorization and network security.
+
+Preserve existing screenshot privacy controls, secret restrictions and human approval requirements.
+
+## 23. Configuration
+
+Extend the existing environment configuration:
+
+```env
+API_HOST=127.0.0.1
+API_PORT=8000
+API_AUTH_ENABLED=true
+APP_API_TOKEN=
+
+API_ALLOWED_ORIGINS=http://localhost:4200
+
+BROWSER_STARTUP_MODE=lazy
+MAX_ACTIVE_TASKS=1
+
+MAX_TASK_TIMEOUT_SECONDS=600
+MAX_TASK_STEPS=100
+MAX_TASK_INSTRUCTION_LENGTH=10000
+
+EVENT_QUEUE_MAX_SIZE=256
+EVENT_HISTORY_MAX_SIZE=1000
+
+TASK_HISTORY_MAX_SIZE=100
+
+API_REQUEST_LOGGING_ENABLED=true
+```
+
+Preserve existing configuration:
+
+```env
+LLM_API_FORMAT=terra_responses
+```
+
+Do not change the verified provider endpoint, authentication format or model identifier.
+
+Do not overwrite the user's existing `.env` file.
+
+Update `.env.example` and documentation.
+
+Validate configuration at startup.
+
+When authentication is enabled, reject missing or insecure application token configuration.
+
+## 24. Logging
+
+Implement structured application logging.
+
+Include:
+
+- Request identifier.
+- Task identifier.
+- Event type.
+- Timestamp.
+- HTTP method.
+- Request path.
+- Response status.
+- Request duration.
+- Task state.
+- Sanitized error information.
+
+Do not log:
+
+- API keys.
+- Application tokens.
+- Authorization headers.
+- Secret values.
+- Raw screenshot bytes.
+- Sensitive model prompts.
+- Complete provider request bodies.
+
+Reuse existing logging and redaction mechanisms.
+
+## 25. Suggested project structure
+
+```text
+backend/
+    app/
+        main.py
+
+        api/
+            __init__.py
+            dependencies.py
+            exception_handlers.py
+
+            routers/
+                __init__.py
+                health.py
+                tasks.py
+                browser.py
+                evidence.py
+                metrics.py
+
+        core/
+            service_container.py
+            lifespan.py
+            security.py
+
+        events/
+            event_bus.py
+            event_models.py
+
+        models/
+            api_requests.py
+            api_responses.py
+
+        agent/
+            existing implementation
+
+        browser/
+            existing implementation
+
+        llm/
+            existing implementation
+
+        services/
+            existing implementation
+
+    tests/
+        test_api_health.py
+        test_api_tasks.py
+        test_api_task_controls.py
+        test_api_assistance.py
+        test_api_evidence.py
+        test_api_metrics.py
+        test_api_security.py
+        test_event_bus.py
+        test_application_lifespan.py
+        test_api_browser_integration.py
+```
+
+Adapt the structure to the actual repository.
+
+Avoid duplicate task models and service implementations.
+
+## 26. Testing requirements
+
+Preserve the existing regression suite.
+
+Implement API tests using FastAPI's testing infrastructure and HTTPX.
+
+Test:
+
+- Application startup.
+- Application shutdown.
+- Health endpoints.
+- Valid task creation.
+- Invalid task creation.
+- Asynchronous task execution.
+- Immediate task creation response.
+- Task status retrieval.
+- Task listing and pagination.
+- Concurrent task rejection.
+- Task pause.
+- Task resume.
+- Task cancellation.
+- Invalid state transitions.
+- Human assistance approval.
+- Stale approval rejection.
+- Screenshot retrieval.
+- Evidence retrieval.
+- Path traversal rejection.
+- Metrics retrieval.
+- Authentication enforcement.
+- CORS configuration.
+- Secret redaction.
+- Event ordering.
+- Event queue overflow.
+- Browser runtime cleanup.
+
+Implement deterministic integration tests using the mock provider and real Edge browser.
+
+Implement a separate opt-in integration test using the configured real vision API.
+
+The real-provider API integration test must:
+
+1. Start the FastAPI application.
+2. Submit a task through the HTTP API.
+3. Receive a task identifier immediately.
+4. Observe task state transitions.
+5. Retrieve execution history.
+6. Retrieve a browser screenshot.
+7. Wait for a terminal task state.
+8. Retrieve the final task result.
+9. Retrieve execution metrics.
+10. Independently verify the controlled website outcome.
+
+Do not report mocked provider execution as real AI execution.
+
+## 27. Backend startup
+
+Provide a Windows-compatible startup command.
+
+Example:
+
+```powershell
+Set-Location backend
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Use a single Uvicorn worker for V1 because the task manager and persistent browser runtime are application-local.
+
+Do not enable automatic reload during real autonomous integration tests.
+
+Document access to:
+
+```text
+http://127.0.0.1:8000/docs
+```
+
+Provide authenticated PowerShell or Python HTTP client examples for:
+
+- Creating a task.
+- Retrieving task status.
+- Retrieving screenshots.
+- Pausing a task.
+- Resuming a task.
+- Cancelling a task.
+- Retrieving final results.
+
+## 28. Acceptance criteria
+
+Milestone 7.1 is complete when:
+
+- FastAPI starts successfully.
+- Existing autonomous execution is accessible through REST APIs.
+- Task creation returns immediately.
+- Autonomous execution continues asynchronously.
+- Task state can be retrieved.
+- Pause, resume and cancellation work.
+- Human assistance requests can be retrieved and responded to.
+- Browser screenshots can be retrieved.
+- Execution history and metrics are available.
+- Evidence retrieval is restricted to authorized task files.
+- Internal events are published.
+- Browser runtime lifecycle is managed correctly.
+- API authentication is enforced.
+- Existing regression tests remain functional.
+- At least one real-provider autonomous workflow is executed through the HTTP API.
+
+Implement actual working code.
+
+Do not leave core functionality as placeholders.
+
+Do not implement Angular, WebSocket streaming, database persistence or distributed execution in this milestone.
+
+At the end, report:
+
+- Implemented API endpoints.
+- Application startup results.
+- Regression test results.
+- API integration test results.
+- Real-provider task execution results.
+- Browser runtime lifecycle behavior.
+- Security validation results.
+- Remaining technical limitations.
