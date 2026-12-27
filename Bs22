@@ -1,0 +1,684 @@
+# Milestone 2: Direct CDP Browser Action Execution and Coordinate Mapping
+
+Extend the existing Milestone 1 implementation to support generic browser interaction through Chrome DevTools Protocol.
+
+Milestone 1 already provides browser initialization, target discovery, persistent CDP WebSocket communication, navigation and screenshot capture.
+
+Inspect and reuse the existing implementation. Do not unnecessarily rewrite working components.
+
+## 1. Technical constraints
+
+Continue using:
+
+- Python
+- AsyncIO
+- WebSockets
+- Pydantic
+- Chrome DevTools Protocol
+- Pillow for image dimension processing
+
+Maintain compatibility with the currently verified Python 3.14 and Microsoft Edge environment.
+
+Do not use:
+
+- Selenium
+- Playwright
+- Puppeteer
+- WebDriver
+- PyAutoGUI
+- XPath selectors
+- CSS selectors for action execution
+- DOM-based element identification
+- JavaScript injection for simulating user interactions
+
+All browser interactions must use native CDP Input-domain commands.
+
+Do not implement LLM integration, continuous screencasting or frontend functionality in this milestone.
+
+## 2. Browser action models
+
+Create `models/actions.py`.
+
+Implement typed Pydantic action models using discriminated unions.
+
+Support the following action types:
+
+- move
+- click
+- double_click
+- right_click
+- type
+- press_key
+- keyboard_shortcut
+- scroll
+- drag
+- wait
+- navigate
+
+Example click action:
+
+```json
+{
+  "action": "click",
+  "x": 640,
+  "y": 350
+}
+```
+
+Example text action:
+
+```json
+{
+  "action": "type",
+  "text": "Hello World"
+}
+```
+
+Example scroll action:
+
+```json
+{
+  "action": "scroll",
+  "x": 640,
+  "y": 400,
+  "delta_x": 0,
+  "delta_y": 500
+}
+```
+
+Example keyboard shortcut:
+
+```json
+{
+  "action": "keyboard_shortcut",
+  "keys": ["Control", "A"]
+}
+```
+
+Example drag action:
+
+```json
+{
+  "action": "drag",
+  "start_x": 200,
+  "start_y": 300,
+  "end_x": 600,
+  "end_y": 300
+}
+```
+
+Validate required parameters, coordinate values, supported keys, text length, scroll distances and wait durations.
+
+Reject unsupported actions and non-finite coordinate values.
+
+## 3. Mouse movement
+
+Implement mouse movement using `Input.dispatchMouseEvent`.
+
+Example:
+
+```json
+{
+  "method": "Input.dispatchMouseEvent",
+  "params": {
+    "type": "mouseMoved",
+    "x": 640,
+    "y": 350,
+    "button": "none",
+    "buttons": 0
+  }
+}
+```
+
+Support moving the browser pointer to arbitrary valid viewport coordinates.
+
+Mouse movement must support hover-triggered website behavior.
+
+## 4. Mouse clicking
+
+Implement a mouse click as a sequence of CDP commands.
+
+First move the mouse:
+
+```json
+{
+  "type": "mouseMoved",
+  "x": 640,
+  "y": 350
+}
+```
+
+Then press the mouse button:
+
+```json
+{
+  "type": "mousePressed",
+  "x": 640,
+  "y": 350,
+  "button": "left",
+  "buttons": 1,
+  "clickCount": 1
+}
+```
+
+Then release:
+
+```json
+{
+  "type": "mouseReleased",
+  "x": 640,
+  "y": 350,
+  "button": "left",
+  "buttons": 0,
+  "clickCount": 1
+}
+```
+
+Send all three commands using `Input.dispatchMouseEvent`.
+
+Implement:
+
+- Left click.
+- Right click.
+- Double click.
+- Configurable click delay.
+- Correct button-state handling.
+- Correct click-count handling.
+
+For double clicks, generate two press-release sequences with appropriate click counts.
+
+Ensure mouse buttons are released safely if an action is interrupted.
+
+Do not use operating-system mouse APIs.
+
+## 5. Text input
+
+Implement text entry using `Input.insertText`.
+
+Example:
+
+```json
+{
+  "method": "Input.insertText",
+  "params": {
+    "text": "test@example.com"
+  }
+}
+```
+
+The text must be inserted into the currently focused browser element.
+
+Support:
+
+- Plain text.
+- Unicode characters.
+- Email addresses.
+- Numbers.
+- Password fields.
+- Multiline text where supported by the focused element.
+
+Do not automatically locate or focus an element using DOM selectors.
+
+Focusing must happen through a preceding coordinate-based click or keyboard action.
+
+Do not log sensitive text values.
+
+## 6. Keyboard interaction
+
+Implement keyboard input using `Input.dispatchKeyEvent`.
+
+Example:
+
+```json
+{
+  "method": "Input.dispatchKeyEvent",
+  "params": {
+    "type": "rawKeyDown",
+    "key": "Enter",
+    "code": "Enter",
+    "windowsVirtualKeyCode": 13
+  }
+}
+```
+
+Follow with:
+
+```json
+{
+  "method": "Input.dispatchKeyEvent",
+  "params": {
+    "type": "keyUp",
+    "key": "Enter",
+    "code": "Enter",
+    "windowsVirtualKeyCode": 13
+  }
+}
+```
+
+Create a reusable keyboard mapping module.
+
+Support:
+
+- Enter
+- Tab
+- Escape
+- Backspace
+- Delete
+- Space
+- ArrowUp
+- ArrowDown
+- ArrowLeft
+- ArrowRight
+- Home
+- End
+- PageUp
+- PageDown
+- Control
+- Shift
+- Alt
+- Alphabetic keys
+- Numeric keys
+
+Implement modifier handling using CDP modifier bitmasks:
+
+```text
+Alt     = 1
+Control = 2
+Meta    = 4
+Shift   = 8
+```
+
+Support keyboard shortcuts such as:
+
+```text
+Ctrl+A
+Ctrl+C
+Ctrl+V
+Ctrl+Z
+Shift+Tab
+Ctrl+Backspace
+```
+
+Do not assume clipboard shortcuts work identically in every browser environment.
+
+Ensure modifier keys are released after shortcut execution, including during exceptions and cancellation.
+
+## 7. Browser scrolling
+
+Implement scrolling using `Input.dispatchMouseEvent` with the `mouseWheel` event type.
+
+Example:
+
+```json
+{
+  "method": "Input.dispatchMouseEvent",
+  "params": {
+    "type": "mouseWheel",
+    "x": 640,
+    "y": 400,
+    "deltaX": 0,
+    "deltaY": 500
+  }
+}
+```
+
+Support:
+
+- Vertical scrolling.
+- Horizontal scrolling.
+- Positive and negative scroll distances.
+- Scrolling at specific viewport coordinates.
+- Scrolling inside nested scrollable containers.
+
+Do not use JavaScript `window.scrollTo()` or DOM-based scrolling.
+
+The scrolling target must be determined by pointer coordinates.
+
+## 8. Drag interaction
+
+Implement basic coordinate-based dragging using mouse events.
+
+Execution sequence:
+
+1. Move the mouse to the starting coordinates.
+2. Press the left mouse button.
+3. Generate intermediate mouse movement events.
+4. Maintain the pressed button state during movement.
+5. Move to the destination coordinates.
+6. Release the mouse button.
+
+Use configurable movement steps and duration.
+
+Support basic pointer-driven interactions such as sliders, draggable panels and text selection.
+
+Do not claim universal HTML5 drag-and-drop support. Document unsupported drag-and-drop behavior.
+
+## 9. Coordinate mapping engine
+
+Create `browser/coordinate_mapper.py`.
+
+This is a critical component because the future LLM will return coordinates relative to the screenshot it receives.
+
+CDP mouse events use CSS viewport coordinates.
+
+The screenshot dimensions may differ from the viewport dimensions because of:
+
+- Device pixel ratio.
+- Screenshot resizing.
+- Browser zoom.
+- Device emulation.
+- Image compression and processing.
+- Visual viewport scaling.
+- Viewport resizing.
+
+Retrieve viewport information using:
+
+```json
+{
+  "method": "Page.getLayoutMetrics"
+}
+```
+
+Prefer CSS-based viewport metrics where available.
+
+Maintain a typed coordinate transformation model:
+
+```python
+class CoordinateTransform:
+    source_width: int
+    source_height: int
+    viewport_width: float
+    viewport_height: float
+    scale_x: float
+    scale_y: float
+    offset_x: float
+    offset_y: float
+```
+
+For a screenshot covering the entire visible viewport with proportional resizing:
+
+```python
+scale_x = viewport_width / source_width
+scale_y = viewport_height / source_height
+
+browser_x = image_x * scale_x
+browser_y = image_y * scale_y
+```
+
+Example:
+
+```text
+Original viewport: 1920 × 1080
+Image sent to AI:  960 × 540
+
+AI coordinates:      (300, 200)
+Browser coordinates: (600, 400)
+```
+
+Implement:
+
+- Screenshot-to-viewport coordinate conversion.
+- Viewport-to-screenshot coordinate conversion.
+- Coordinate bounds validation.
+- Frame-specific coordinate transformation.
+- Detection of incompatible viewport changes.
+- Explicit handling of unsupported screenshot transformations.
+
+Do not blindly multiply coordinates by device pixel ratio.
+
+Do not add document scroll offsets to viewport-relative click coordinates.
+
+For V1, maintain a controlled desktop viewport and avoid screenshot cropping.
+
+Reject actions when the screenshot coordinate system cannot be mapped reliably.
+
+## 10. Browser action executor
+
+Create `browser/action_executor.py`.
+
+Implement a generic executor similar to:
+
+```python
+class BrowserActionExecutor:
+
+    async def execute(
+        self,
+        action: BrowserAction,
+        screenshot: BrowserScreenshot | None = None
+    ) -> ActionResult:
+        ...
+```
+
+The executor must:
+
+1. Receive a validated action.
+2. Determine the coordinate space.
+3. Convert screenshot coordinates into browser viewport coordinates when required.
+4. Validate the current viewport.
+5. Execute the corresponding CDP commands.
+6. Record the execution result.
+7. Return structured execution metadata.
+
+Reuse the existing persistent CDP client.
+
+Do not establish a separate WebSocket connection for every action.
+
+Serialize action execution using an AsyncIO lock.
+
+Prevent overlapping mouse and keyboard actions.
+
+Support configurable action timeouts and cancellation.
+
+## 11. Action execution result
+
+Implement a structured result model:
+
+```python
+class ActionResult:
+    action_id: str
+    action_type: str
+    success: bool
+    started_at: float
+    completed_at: float
+    duration_ms: float
+    original_coordinates: dict | None
+    mapped_coordinates: dict | None
+    error: str | None
+```
+
+Distinguish CDP command success from website behavior.
+
+For example, successful execution of a click means that CDP dispatched the mouse events. It does not prove that the intended website operation succeeded.
+
+Do not implement AI-based outcome verification yet.
+
+## 12. Screenshot evidence
+
+Reuse the existing Milestone 1 screenshot service.
+
+Support optional screenshot capture before and after an action.
+
+Store:
+
+- Action identifier.
+- Screenshot identifier.
+- Screenshot dimensions.
+- Viewport dimensions.
+- Timestamp.
+- Original coordinates.
+- Transformed coordinates.
+
+Implement optional screenshot annotations using Pillow.
+
+Annotations may include a circle or crosshair showing the executed click position.
+
+Keep the original screenshot unchanged.
+
+Save annotated screenshots separately.
+
+## 13. Local browser interaction test website
+
+Create a local HTML, CSS and JavaScript test website.
+
+Include:
+
+- Text input.
+- Email input.
+- Password input.
+- Submit button.
+- Checkbox.
+- Radio buttons.
+- Dropdown menu.
+- Hover-triggered tooltip.
+- Double-click target.
+- Right-click event target.
+- Scrollable container.
+- Horizontally scrollable container.
+- Slider.
+- Draggable element.
+- Keyboard interaction area.
+- Visible event history.
+
+The test website should visibly display received interaction events and resulting values.
+
+JavaScript is permitted inside the test website to implement its normal behavior and expose test results.
+
+The browser action executor must not use injected JavaScript to perform interactions.
+
+Serve the website through a local HTTP server.
+
+## 14. Demonstration script
+
+Create `demo_actions.py`.
+
+The demonstration must:
+
+1. Launch an isolated Microsoft Edge browser.
+2. Connect using the existing CDP client.
+3. Navigate to the local test website.
+4. Capture the initial screenshot.
+5. Click a text input using coordinates.
+6. Enter sample text.
+7. Press Tab.
+8. Enter an email address.
+9. Click a checkbox.
+10. Interact with a dropdown.
+11. Click the submit button.
+12. Scroll vertically.
+13. Scroll inside a nested container.
+14. Perform a keyboard shortcut.
+15. Perform a double click.
+16. Perform a basic drag action.
+17. Capture the final screenshot.
+18. Print structured action results.
+19. Shut down the browser and clean up resources.
+
+Hardcoded coordinates are permitted only in this demonstration and controlled integration tests.
+
+The reusable action executor must remain application-independent.
+
+## 15. Project structure
+
+Extend the existing repository with:
+
+```text
+backend/
+    app/
+        browser/
+            session_manager.py
+            cdp_client.py
+            target_discovery.py
+            navigation_service.py
+            screenshot_service.py
+            action_executor.py
+            coordinate_mapper.py
+            keyboard_mapper.py
+
+        models/
+            browser.py
+            screenshot.py
+            actions.py
+            action_result.py
+
+    test_site/
+        index.html
+        styles.css
+        script.js
+
+    tests/
+        test_action_models.py
+        test_action_executor.py
+        test_coordinate_mapper.py
+        test_keyboard_mapper.py
+        test_browser_actions_integration.py
+
+    demo_actions.py
+```
+
+Reuse existing files and adapt the structure to the current repository.
+
+## 16. Testing requirements
+
+Implement unit tests covering:
+
+- Action schema validation.
+- Mouse event sequencing.
+- Double-click event sequencing.
+- Keyboard event sequencing.
+- Modifier bitmask generation.
+- Scroll command generation.
+- Drag event sequencing.
+- Coordinate transformation.
+- Invalid coordinate rejection.
+- Viewport mismatch detection.
+- Action timeout handling.
+- Concurrent action prevention.
+- Cancellation and input-state cleanup.
+
+Implement real Edge integration tests covering:
+
+- Coordinate-based clicking.
+- Text entry.
+- Unicode input.
+- Checkbox interaction.
+- Dropdown interaction.
+- Keyboard shortcuts.
+- Hover behavior.
+- Double clicking.
+- Vertical scrolling.
+- Nested-container scrolling.
+- Basic dragging.
+- Screenshot capture after interaction.
+
+Test coordinate mapping using multiple viewport and screenshot resolutions.
+
+Verify actual website outcomes, not just successful CDP responses.
+
+Preserve all existing Milestone 1 tests.
+
+## 17. Acceptance criteria
+
+Milestone 2 is complete when:
+
+- Real browser interactions work through direct CDP commands.
+- Mouse clicks work using screenshot-relative coordinates.
+- Keyboard input and text entry work.
+- Scrolling works.
+- Hover and double-click interactions work.
+- Basic dragging works.
+- Screenshot coordinate mapping is verified.
+- Invalid actions are rejected.
+- Concurrent browser actions are serialized.
+- Before-and-after screenshots can be captured.
+- Existing Milestone 1 functionality remains working.
+- Real browser integration tests pass.
+
+Implement the actual working code.
+
+Run the existing and newly added tests.
+
+Do not replace live browser interaction with mock responses.
+
+Do not implement LLM integration or continuous browser screencasting yet.
+
+Report implemented components, test results, real browser execution results and any remaining technical limitations.
