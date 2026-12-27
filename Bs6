@@ -1,0 +1,892 @@
+# Milestone 6: Real-Time Autonomous Browser Agent Performance Optimization
+
+Extend the existing Milestones 1–5 implementation to improve autonomous browser execution speed, reduce unnecessary LLM requests, optimize image transmission, introduce controlled multi-action execution and improve asynchronous coordination.
+
+Before implementation, inspect the complete existing repository and run the Milestone 5 regression suite. Confirm that the real autonomous integration test passes.
+
+Preserve all existing working functionality.
+
+## 1. Technical constraints
+
+Continue using:
+
+- Python 3.14
+- AsyncIO
+- HTTPX
+- Pydantic
+- OpenCV
+- NumPy
+- Pillow
+- Direct Chrome DevTools Protocol
+- Existing Terra Responses-style vision API adapter
+- Microsoft Edge
+
+The configured LLM API accepts images and text and returns textual responses.
+
+Do not assume native video input, computer-use tools, function calling, streaming inference or persistent model-side memory.
+
+Do not use Selenium, Playwright, Puppeteer, WebDriver, PyAutoGUI, DOM-based element identification, XPath selectors, CSS selectors or accessibility trees.
+
+Do not implement Angular frontend functionality yet.
+
+## 2. Establish performance baseline
+
+Before making optimization changes, benchmark the existing autonomous execution engine.
+
+Previously observed measurements:
+
+- Average API latency: 3.10 seconds.
+- Median API latency: 3.07 seconds.
+- Maximum API latency: 4.09 seconds.
+- Browser frame reception: 22.7 FPS.
+- Frame processing: 11.4 FPS.
+- Frame acknowledgement latency: 2.4 milliseconds.
+
+These measurements originate from earlier small integration tests and must not be treated as universal performance characteristics.
+
+Create a baseline benchmark runner that measures:
+
+- Total task duration.
+- Number of executed browser actions.
+- Number of action-generation requests.
+- Number of verification requests.
+- API response latency.
+- Screenshot acquisition latency.
+- Image processing latency.
+- Image transmission size.
+- Action execution latency.
+- Visual stability waiting time.
+- Stale-action rejection count.
+- Recovery count.
+- Task completion rate.
+- Independently verified website outcomes.
+
+Run multiple iterations of the existing local test workflows.
+
+Persist baseline measurements before implementing optimizations.
+
+## 3. Optimized execution architecture
+
+Implement the following architecture:
+
+```text
+Continuous CDP Screencast
+          |
+Latest Frame Buffer
+          |
+Visual State Monitor
+          |
+Observation Scheduler
+          |
+Coordinate-Safe Screenshot
+          |
+Optimized Vision Inference
+          |
+Action Plan Validator
+          |
+Bounded Action Queue
+          |
+Freshness and Safety Guard
+          |
+Sequential CDP Execution
+          |
+Visual Checkpoints
+          |
+Continue Plan or Replan
+```
+
+Browser observation, image processing and asynchronous inference must operate independently.
+
+Browser actions must remain serialized.
+
+Do not execute overlapping mouse or keyboard operations.
+
+## 4. Multi-action planning
+
+Extend the existing action proposal schema to optionally support a bounded sequence of actions.
+
+Create `models/action_plan.py`.
+
+Example response:
+
+```json
+{
+  "frame_id": 120,
+  "plan_id": "plan-001",
+  "actions": [
+    {
+      "action": {
+        "action": "click",
+        "x": 420,
+        "y": 310
+      },
+      "target": "Username input",
+      "expected_outcome": "Username input receives focus"
+    },
+    {
+      "action": {
+        "action": "type_secret",
+        "secret_ref": "TEST_USERNAME"
+      },
+      "expected_outcome": "Username is entered"
+    },
+    {
+      "action": {
+        "action": "press_key",
+        "key": "Tab"
+      },
+      "expected_outcome": "Focus moves to the next field"
+    }
+  ],
+  "requires_reobservation": true
+}
+```
+
+Use strict Pydantic validation.
+
+Reuse the existing browser action models.
+
+Support both single-action responses and multi-action plans.
+
+Configure:
+
+```env
+ACTION_BATCHING_ENABLED=true
+MAX_ACTIONS_PER_PLAN=3
+```
+
+Start with a maximum of three actions per plan.
+
+Do not generate unlimited action sequences.
+
+A plan represents proposed actions, not guaranteed future browser states.
+
+## 5. Safe action batching rules
+
+Allow batching only when subsequent actions have sufficiently predictable dependencies.
+
+Potentially eligible sequences:
+
+- Click a visible input and enter text.
+- Focus an input, select its contents and replace the text.
+- Perform a bounded keyboard sequence within a verified interaction context.
+
+Require fresh visual observations after actions that may change the interface substantially.
+
+Examples:
+
+- Navigation.
+- Form submission.
+- Opening a modal.
+- Expanding a dropdown.
+- Scrolling.
+- Opening a new tab.
+- Unexpected layout changes.
+
+Do not execute subsequent coordinate actions blindly using coordinates from the original screenshot.
+
+Every queued action must undergo freshness and safety validation before execution.
+
+For keyboard or text actions, require a trustworthy interaction context established by the preceding action.
+
+If focus cannot be established safely, stop the batch and request a fresh inference.
+
+Do not batch destructive operations, purchases, external submissions or other actions requiring human approval.
+
+Terminal actions must terminate the plan.
+
+## 6. Action queue
+
+Create `agent/action_queue.py`.
+
+Implement a bounded asynchronous action queue.
+
+Each queued action must contain:
+
+- Task identifier.
+- Plan identifier.
+- Action identifier.
+- Original observation identifier.
+- Browser target identifier.
+- Navigation generation.
+- Expected preconditions.
+- Expected outcome.
+- Queue insertion timestamp.
+- Expiration information.
+
+Support:
+
+- Enqueue validated plans.
+- Retrieve the next action.
+- Invalidate remaining actions.
+- Cancel queued actions.
+- Clear actions after navigation.
+- Clear actions after unexpected visual changes.
+- Clear actions after pause or cancellation.
+- Queue expiration.
+
+Do not allow actions from a previous task or browser target to execute.
+
+Do not allow a newly generated plan to race with an existing plan.
+
+## 7. Visual checkpoint engine
+
+Create `agent/visual_checkpoint.py`.
+
+Introduce checkpoints between actions within a plan.
+
+The checkpoint engine must determine whether execution may continue without another LLM request.
+
+Support checkpoint outcomes:
+
+```text
+CONTINUE
+REOBSERVE
+REPLAN
+PAUSE
+FAIL
+```
+
+Use existing:
+
+- Screenshot comparison.
+- Region-specific comparison.
+- Navigation generation tracking.
+- Viewport validation.
+- Action execution results.
+- Visual stability detection.
+- Recent-frame history.
+
+Do not claim that image similarity alone proves semantic success.
+
+A checkpoint may establish that a visible interaction context remains compatible, but it cannot prove hidden application behavior.
+
+When a checkpoint is uncertain, terminate the remaining batch and request a fresh action plan.
+
+## 8. Adaptive observation scheduler
+
+Create `agent/observation_scheduler.py`.
+
+Replace unnecessary fixed waiting periods with bounded, event-driven observation.
+
+Use different observation strategies for:
+
+- Mouse movement.
+- Input focusing.
+- Text entry.
+- Scrolling.
+- Navigation.
+- Form submission.
+- Modal interactions.
+- Explicit wait actions.
+
+For example:
+
+```text
+Action executed
+       |
+Monitor screencast updates
+       |
+Relevant visual change detected?
+       |
+Yes -> Obtain usable observation
+No  -> Wait until bounded deadline
+       |
+Capture fresh screenshot if necessary
+```
+
+Use AsyncIO events and conditions.
+
+Avoid busy waiting.
+
+Do not require a fixed number of screencast frames.
+
+Handle static pages that do not generate new frames.
+
+Introduce configurable minimum observation intervals and maximum waiting durations.
+
+Do not interpret the absence of visual changes as automatic action failure.
+
+## 9. Adaptive visual stability
+
+Extend the existing stability detector.
+
+Implement action-specific stability policies.
+
+A text-entry action should not necessarily wait as long as full-page navigation.
+
+Use configurable timing profiles.
+
+Example initial settings:
+
+```env
+INPUT_STABILITY_WINDOW_MS=100
+CLICK_STABILITY_WINDOW_MS=200
+SCROLL_STABILITY_WINDOW_MS=250
+NAVIGATION_STABILITY_WINDOW_MS=400
+MAX_OBSERVATION_WAIT_MS=3000
+```
+
+Treat these as experimental defaults.
+
+Calibrate them against measured browser behavior.
+
+Detect continuously animated regions without allowing unrelated animations to block execution indefinitely.
+
+Do not ignore small changes such as validation errors, checkbox state changes or temporary notifications.
+
+Maintain the existing transient-frame history.
+
+## 10. Region-aware stale-action detection
+
+Optimize the existing stale-action guard.
+
+For coordinate-based actions, compare the visual region surrounding the target rather than rejecting every action when any part of the screenshot changes.
+
+Example:
+
+```text
+Original screenshot
+        |
+Extract target region
+        |
+Fresh screenshot
+        |
+Extract corresponding region
+        |
+Compare target appearance
+        |
+Accept or reject action
+```
+
+Use configurable region sizes.
+
+Check:
+
+- Local pixel differences.
+- Local perceptual similarity.
+- Viewport compatibility.
+- Navigation generation.
+- Document scroll compatibility.
+- Browser target identity.
+
+For drag operations, validate both source and destination regions.
+
+For keyboard actions, validate the established interaction context.
+
+Do not assume that a visually similar region guarantees the same semantic target.
+
+Do not automatically relocate a target based solely on image template matching.
+
+If target movement or semantic uncertainty is detected, request a new inference.
+
+## 11. Adaptive image resolution
+
+Create `vision/adaptive_image_processor.py`.
+
+Support multiple image transmission profiles:
+
+```text
+LOW:     maximum 768 × 432
+MEDIUM:  maximum 1024 × 576
+HIGH:    maximum 1280 × 720
+NATIVE:  original supported dimensions
+```
+
+Preserve aspect ratio.
+
+Do not stretch or crop screenshots in the initial implementation.
+
+Maintain the exact coordinate transformation for every image sent to the model.
+
+Use lower-resolution images only when appropriate.
+
+Escalate resolution when:
+
+- The model cannot identify a visible element.
+- Small text is important.
+- Coordinate predictions repeatedly fail.
+- Dense interfaces require additional visual detail.
+- Verification requires reading a specific message.
+
+Do not assume lower resolution always reduces API latency.
+
+Benchmark the actual configured provider.
+
+Maintain the original coordinate-safe screenshot separately from the transmitted image.
+
+## 12. Adaptive JPEG compression
+
+Implement configurable compression profiles.
+
+Example:
+
+```env
+LLM_IMAGE_QUALITY_LOW=65
+LLM_IMAGE_QUALITY_MEDIUM=80
+LLM_IMAGE_QUALITY_HIGH=90
+```
+
+Measure:
+
+- Original image size.
+- Compressed image size.
+- Base64 payload size.
+- Encoding duration.
+- API response latency.
+- Visual target accuracy.
+- Verification accuracy.
+
+Select image quality based on benchmark results.
+
+Avoid aggressive compression when small text or precise visual details are important.
+
+Do not sacrifice task correctness merely to reduce image size.
+
+## 13. Prompt optimization
+
+Optimize the existing system and dynamic user prompts.
+
+Remove:
+
+- Repeated technical explanations.
+- Redundant execution history.
+- Duplicate action descriptions.
+- Unnecessary screenshot metadata.
+- Repeated error messages.
+
+Preserve:
+
+- Original user instruction.
+- Action schema.
+- Coordinate system.
+- Frame identifier.
+- Relevant task progress.
+- Current interaction context.
+- Safety constraints.
+- Secret references.
+- Recent execution failures.
+
+Use compact JSON serialization for structured context.
+
+Limit action justification to a short explanation.
+
+Do not request lengthy reasoning from the model.
+
+Use bounded output-token settings only if supported by the actual API contract.
+
+Measure prompt size and token usage when available.
+
+## 14. Execution context compression
+
+Extend the existing task context manager.
+
+Maintain:
+
+- A short recent-action history.
+- Verified completed objectives.
+- Remaining objectives.
+- Current browser state.
+- Relevant failure summaries.
+- Current action-plan status.
+
+Example:
+
+```json
+{
+  "goal": "Login and verify dashboard",
+  "completed": ["Username entered"],
+  "remaining": ["Password", "Sign In", "Verify dashboard"],
+  "recent_actions": [
+    "click username",
+    "type_secret TEST_USERNAME"
+  ]
+}
+```
+
+Preserve the original instruction separately.
+
+Do not introduce additional LLM requests solely for summarization unless explicitly configured.
+
+Prefer deterministic context compression.
+
+Never remove unresolved errors or required verification conditions.
+
+## 15. Inference request scheduling
+
+Create `llm/inference_scheduler.py`.
+
+Implement asynchronous inference coordination.
+
+Requirements:
+
+- One action-producing inference request in flight per browser session.
+- Continuous browser observation during inference.
+- No blocking of the CDP receiver.
+- Request cancellation where supported.
+- Response invalidation after task cancellation.
+- Response invalidation after browser navigation.
+- Bounded inference request queues.
+- Request deadline enforcement.
+
+If the browser undergoes a major state change during inference, mark the pending response as potentially stale.
+
+Do not automatically cancel inference for minor animations.
+
+Do not send a new inference request for every screencast frame.
+
+## 16. Duplicate inference suppression
+
+Prevent unnecessary repeated inference requests.
+
+Construct a request fingerprint using:
+
+- Task identifier.
+- Browser target.
+- Navigation generation.
+- Observation identity.
+- Image fingerprint.
+- Task context version.
+- Execution history version.
+- Current objective.
+
+If an identical inference request is already in progress, do not submit another one.
+
+Do not reuse executable actions from an old screenshot merely because image hashes match.
+
+Do not reuse previous model decisions after task progress, focus, browser state or authorization changes.
+
+## 17. HTTP connection optimization
+
+Inspect the existing Terra Responses-style API adapter.
+
+Preserve its verified request format and authentication handling.
+
+Optimize:
+
+- Persistent HTTP client reuse.
+- Connection pooling.
+- Keep-alive connections.
+- Connection timeout configuration.
+- Request timeout configuration.
+- Response parsing.
+- Retry behavior.
+
+Avoid creating a new HTTP client for each inference request.
+
+Enable HTTP/2 only if the installed dependencies and configured endpoint support it.
+
+Do not assume the provider supports streaming responses, prompt caching or server-side conversation persistence.
+
+If such features are documented and available, implement them only as optional capabilities.
+
+## 18. Optional speculative preparation
+
+Implement speculative preparation of non-executable data.
+
+While an action is executing, the system may:
+
+- Prepare static prompt components.
+- Update deterministic execution context.
+- Process newly received browser frames.
+- Prepare candidate observation metadata.
+- Calculate visual comparison metrics.
+
+Do not generate executable actions from an imagined future screenshot.
+
+Do not execute predicted actions before observing their required browser state.
+
+Do not introduce concurrent speculative LLM requests in this milestone.
+
+## 19. Optimized verification scheduling
+
+Avoid unnecessary dedicated verification requests.
+
+Use the next action-generation request to assess ordinary intermediate visual outcomes where appropriate.
+
+Retain dedicated verification for:
+
+- Final task completion.
+- Explicit user-requested assertions.
+- Important success or error messages.
+- Uncertain application outcomes.
+- Transient evidence requiring separate analysis.
+
+Do not remove required final verification to improve benchmark results.
+
+When the API accepts only one image per request, send selected historical evidence through separate verification requests when necessary.
+
+## 20. Performance profiling
+
+Create `services/performance_profiler.py`.
+
+Record timing for each stage:
+
+```text
+Screenshot acquisition
+Image decoding
+Image resizing
+Image compression
+Base64 encoding
+Prompt construction
+HTTP request and response
+JSON parsing
+Plan validation
+Freshness validation
+Safety validation
+CDP execution
+Visual checkpoint
+Post-action observation
+Final verification
+```
+
+Use monotonic high-resolution timers.
+
+Record:
+
+- Average.
+- Median.
+- Minimum.
+- Maximum.
+- P95 where the sample size is sufficient.
+- Total time spent in each stage.
+
+Track overlapping asynchronous operations correctly.
+
+Do not add overlapping durations and present them as total wall-clock execution time.
+
+## 21. Benchmark runner
+
+Create `benchmark_agent.py`.
+
+Support benchmark modes:
+
+```text
+baseline
+optimized_single_action
+optimized_multi_action
+adaptive_image
+full_optimization
+```
+
+Run the same tasks under each configuration.
+
+Include:
+
+- Successful login.
+- Invalid login.
+- Multi-field form completion.
+- Navigation and scrolling.
+- Temporary notification verification.
+- Unexpected modal appearance.
+- Continuously animated interface.
+
+Use the same test website, task instructions and independent outcome assertions.
+
+Reset browser state between runs.
+
+Use synthetic credentials.
+
+Run repeated trials to reduce the effect of variable API latency.
+
+Provide configurable limits on the number of real API requests.
+
+Do not silently exceed the configured API budget.
+
+## 22. Benchmark reporting
+
+Generate:
+
+```text
+benchmarks/
+    baseline.json
+    optimized.json
+    comparison.json
+    comparison.csv
+    summary.md
+```
+
+Compare:
+
+- Total task duration.
+- API requests per task.
+- Browser actions per task.
+- Average inference latency.
+- Average action-cycle latency.
+- Image payload size.
+- Task success rate.
+- Independently verified website outcomes.
+- Stale-action rejection count.
+- Recovery attempts.
+- Verification request count.
+
+Calculate speed improvement using:
+
+```python
+speedup = baseline_duration / optimized_duration
+```
+
+Calculate time reduction using:
+
+```python
+reduction_percentage = (
+    (baseline_duration - optimized_duration)
+    / baseline_duration
+) * 100
+```
+
+Calculate API request reduction separately.
+
+Do not fabricate benchmark results.
+
+Do not claim improved reliability without sufficient evidence.
+
+Report unsuccessful runs as well as successful runs.
+
+## 23. Configuration
+
+Extend existing environment configuration:
+
+```env
+PERFORMANCE_OPTIMIZATION_ENABLED=true
+
+ACTION_BATCHING_ENABLED=true
+MAX_ACTIONS_PER_PLAN=3
+
+ADAPTIVE_IMAGE_ENABLED=true
+LLM_DEFAULT_IMAGE_PROFILE=medium
+
+LLM_IMAGE_QUALITY_LOW=65
+LLM_IMAGE_QUALITY_MEDIUM=80
+LLM_IMAGE_QUALITY_HIGH=90
+
+INPUT_STABILITY_WINDOW_MS=100
+CLICK_STABILITY_WINDOW_MS=200
+SCROLL_STABILITY_WINDOW_MS=250
+NAVIGATION_STABILITY_WINDOW_MS=400
+
+MAX_OBSERVATION_WAIT_MS=3000
+
+REGION_AWARE_STALE_CHECK_ENABLED=true
+STALE_CHECK_REGION_RADIUS=64
+
+INFERENCE_DEDUPLICATION_ENABLED=true
+MAX_CONCURRENT_INFERENCE_PER_SESSION=1
+
+PERFORMANCE_PROFILING_ENABLED=true
+BENCHMARK_ITERATIONS=5
+```
+
+Validate all settings.
+
+Preserve backward compatibility.
+
+Allow every major optimization to be disabled independently.
+
+## 24. Project structure
+
+Extend the existing repository:
+
+```text
+backend/
+    app/
+        agent/
+            action_queue.py
+            visual_checkpoint.py
+            observation_scheduler.py
+
+        llm/
+            inference_scheduler.py
+
+        vision/
+            adaptive_image_processor.py
+
+        models/
+            action_plan.py
+            performance.py
+
+        services/
+            performance_profiler.py
+            benchmark_service.py
+
+    tests/
+        test_action_plan.py
+        test_action_queue.py
+        test_visual_checkpoint.py
+        test_observation_scheduler.py
+        test_adaptive_image.py
+        test_inference_scheduler.py
+        test_inference_deduplication.py
+        test_optimized_execution.py
+        test_performance_integration.py
+
+    benchmarks/
+
+    benchmark_agent.py
+```
+
+Adapt this structure to the actual repository.
+
+Reuse existing modules rather than creating unnecessary duplicate implementations.
+
+## 25. Testing requirements
+
+Implement unit tests covering:
+
+- Single-action and multi-action response parsing.
+- Maximum plan size enforcement.
+- Action queue ordering.
+- Action queue invalidation.
+- Navigation-triggered replanning.
+- Unexpected visual change handling.
+- Coordinate compatibility after image resizing.
+- Adaptive image quality.
+- Duplicate inference suppression.
+- Inference cancellation.
+- Region-aware stale-action detection.
+- Visual checkpoint decisions.
+- Task execution budget enforcement.
+- Performance metric calculations.
+
+Implement real Edge integration tests covering:
+
+- Click and type batching.
+- Safe keyboard sequences.
+- Plan invalidation after navigation.
+- Plan invalidation after unexpected modal appearance.
+- Dynamic page changes during inference.
+- Animated interfaces.
+- Adaptive image coordinate mapping.
+- Pause and cancellation during queued execution.
+- Prevention of stale queued actions.
+- Preservation of final outcome verification.
+
+Run separate real-provider benchmarks using the configured Terra API.
+
+Preserve all previous regression tests.
+
+## 26. Acceptance criteria
+
+Milestone 6 is complete when:
+
+- Existing autonomous execution remains functional.
+- Multi-action plans are generated and validated.
+- Eligible actions execute without unnecessary intermediate LLM requests.
+- Unsafe or stale queued actions are rejected.
+- Unexpected browser changes trigger replanning.
+- Continuous browser observation remains active.
+- Image optimization preserves coordinate accuracy.
+- Observation waiting is event-driven and bounded.
+- Actual performance metrics are available.
+- Baseline and optimized execution are compared using identical workflows.
+- Real-provider execution is tested.
+- Independently verified website outcomes are preserved.
+- Existing safety, cancellation and verification mechanisms remain functional.
+
+The optimization objective is to reduce total task duration and API requests without compromising task correctness.
+
+Do not guarantee a specific speed improvement before benchmarking.
+
+Do not implement Angular frontend functionality yet.
+
+Implement actual working code, run all available tests and report measured results, failed scenarios, remaining bottlenecks and technical limitations.
