@@ -1,0 +1,1234 @@
+# Milestone 5: Autonomous Vision-Based Browser Execution Engine
+
+Extend the existing Milestones 1–4 implementation into a fully functional autonomous browser execution engine.
+
+The existing implementation already supports:
+
+- Direct CDP browser communication.
+- Browser navigation.
+- Coordinate-based mouse and keyboard actions.
+- Screenshot-to-viewport coordinate mapping.
+- Continuous browser screencasting.
+- Asynchronous frame processing.
+- Visual change and stability detection.
+- Bounded recent-frame history.
+- Real vision LLM integration.
+- Textual JSON action generation.
+- Action proposal validation.
+- Controlled single-action execution.
+- Responses-style Terra API adapter.
+
+The latest implementation has 62 passing regression tests, one skipped test and a separately successful real-provider integration test.
+
+Inspect the existing repository and reuse all compatible components.
+
+Do not unnecessarily rewrite working functionality.
+
+## 1. Technical constraints
+
+Use:
+
+- Python 3.14 in the currently verified environment.
+- AsyncIO.
+- Pydantic.
+- HTTPX.
+- Existing CDP client.
+- Existing browser action executor.
+- Existing observation service.
+- Existing OpenCV and Pillow components.
+- Existing Terra Responses-style API adapter.
+
+Preserve the existing API configuration mechanism, including:
+
+```env
+LLM_API_FORMAT=terra_responses
+```
+
+Do not invent API endpoints or model identifiers.
+
+Do not use Selenium, Playwright, Puppeteer, WebDriver, PyAutoGUI, DOM-based element identification, XPath selectors, CSS selectors or accessibility trees.
+
+Do not implement Angular frontend functionality in this milestone.
+
+## 2. Autonomous execution architecture
+
+Implement the following architecture:
+
+```text
+User Instruction
+       |
+Task Manager
+       |
+Agent Orchestrator
+       |
+       +-- Browser Session Manager
+       |
+       +-- Continuous Observation Service
+       |
+       +-- Task Context Manager
+       |
+       +-- Action Generation Service
+       |
+       +-- Action Validator
+       |
+       +-- Stale Action Guard
+       |
+       +-- Safety Controller
+       |
+       +-- Browser Action Executor
+       |
+       +-- Outcome Verification Service
+       |
+       +-- Recovery Manager
+       |
+       +-- Execution History
+       |
+       +-- Evidence and Metrics
+```
+
+The central execution cycle must be:
+
+```text
+OBSERVE
+   |
+GENERATE ACTION
+   |
+VALIDATE
+   |
+CHECK SAFETY AND FRESHNESS
+   |
+EXECUTE
+   |
+OBSERVE RESULT
+   |
+UPDATE TASK CONTEXT
+   |
+REPEAT OR TERMINATE
+```
+
+The user should provide one instruction at the beginning.
+
+The agent must independently determine subsequent browser actions without requiring approval for every ordinary, authorized browser interaction.
+
+Retain human approval for sensitive, destructive or irreversible operations.
+
+## 3. Task models
+
+Create `models/tasks.py`.
+
+Implement typed Pydantic models for task configuration, task state, task progress and final task results.
+
+Example task configuration:
+
+```python
+class TaskConfig(BaseModel):
+    task_id: str
+    url: str
+    instruction: str
+    browser: str = "edge"
+    max_steps: int = 30
+    timeout_seconds: int = 300
+    max_consecutive_failures: int = 3
+    max_inference_requests: int = 60
+    allowed_origins: list[str]
+```
+
+Example task request:
+
+```json
+{
+  "url": "http://localhost:8080/login",
+  "instruction": "Enter the test credentials, click Sign In and verify that the dashboard appears.",
+  "browser": "edge",
+  "max_steps": 30,
+  "timeout_seconds": 300
+}
+```
+
+Implement separate limits for:
+
+- Executed actions.
+- Inference requests.
+- Rejected proposals.
+- Recovery attempts.
+- Consecutive failures.
+- Total task duration.
+
+Rejected proposals and retries must consume appropriate execution budgets so they cannot cause infinite loops.
+
+## 4. Task state machine
+
+Create `agent/task_state_machine.py`.
+
+Implement the following states:
+
+```text
+CREATED
+STARTING_BROWSER
+NAVIGATING
+OBSERVING
+THINKING
+VALIDATING
+EXECUTING
+WAITING
+VERIFYING
+RECOVERING
+PAUSED
+HUMAN_ASSISTANCE_REQUIRED
+COMPLETED
+FAILED
+CANCELLED
+TIMED_OUT
+```
+
+Implement explicit valid state transitions.
+
+Example:
+
+```text
+CREATED
+   |
+STARTING_BROWSER
+   |
+NAVIGATING
+   |
+OBSERVING
+   |
+THINKING
+   |
+VALIDATING
+   |
+EXECUTING
+   |
+OBSERVING
+```
+
+Terminal states must not transition back into active execution.
+
+Implement:
+
+- State transition validation.
+- State transition timestamps.
+- State transition history.
+- State change events.
+- Failure reasons.
+- Terminal result handling.
+
+Use AsyncIO synchronization primitives to prevent conflicting state updates.
+
+## 5. Task manager
+
+Create `agent/task_manager.py`.
+
+Implement an in-memory task manager responsible for:
+
+- Task creation.
+- Task configuration validation.
+- Task execution startup.
+- Active task tracking.
+- Task status retrieval.
+- Pause requests.
+- Resume requests.
+- Cancellation requests.
+- Task completion.
+- Task failure.
+- Resource cleanup.
+
+Expose an interface similar to:
+
+```python
+class TaskManager:
+
+    async def create_task(self, config):
+        ...
+
+    async def start_task(self, task_id):
+        ...
+
+    async def pause_task(self, task_id):
+        ...
+
+    async def resume_task(self, task_id):
+        ...
+
+    async def cancel_task(self, task_id):
+        ...
+
+    async def get_task(self, task_id):
+        ...
+```
+
+For V1, support one active autonomous task at a time.
+
+Design the interfaces so multiple isolated browser sessions can be supported later.
+
+Do not introduce a database.
+
+## 6. Task context manager
+
+Create `agent/task_context.py`.
+
+Maintain the information required by the LLM across multiple inference requests.
+
+The context must include:
+
+- Original user instruction.
+- Current browser URL.
+- Current task state.
+- Current observation identifier.
+- Previously executed actions.
+- Previously observed outcomes.
+- Rejected actions.
+- Recovery attempts.
+- Completed objectives.
+- Remaining objectives.
+- Available secret references.
+- Recent execution errors.
+
+Example:
+
+```json
+{
+  "instruction": "Login and verify the dashboard.",
+  "completed_objectives": [
+    "Username entered",
+    "Password entered"
+  ],
+  "remaining_objectives": [
+    "Click Sign In",
+    "Verify dashboard"
+  ],
+  "last_action": {
+    "action": "type_secret",
+    "secret_ref": "TEST_PASSWORD"
+  },
+  "last_observation": "Password field contains masked characters."
+}
+```
+
+Treat model-generated progress descriptions as provisional until supported by observations.
+
+Do not assume the LLM remembers previous requests.
+
+Send relevant execution context explicitly with every inference request.
+
+Do not send unlimited execution history.
+
+Implement configurable history limits and compact summaries.
+
+Preserve the original user instruction throughout the task.
+
+Never allow generated summaries to silently modify the user's objective.
+
+## 7. Central agent orchestrator
+
+Create `agent/orchestrator.py`.
+
+Implement the central autonomous execution loop.
+
+Example interface:
+
+```python
+class AgentOrchestrator:
+
+    async def run(
+        self,
+        task: AgentTask
+    ) -> TaskResult:
+        ...
+```
+
+Implement the following conceptual execution flow:
+
+```python
+async def run(task):
+
+    await initialize_browser(task)
+
+    await navigate_to_target(task)
+
+    await start_observation()
+
+    try:
+
+        while not task.is_terminal:
+
+            await check_execution_limits(task)
+
+            await check_pause_or_cancellation(task)
+
+            observation = (
+                await get_coordinate_safe_observation()
+            )
+
+            proposal = await generate_action(
+                instruction=task.instruction,
+                observation=observation,
+                execution_history=task.history,
+                context=task.context
+            )
+
+            validation = await validate_proposal(
+                proposal,
+                observation
+            )
+
+            if not validation.valid:
+                await handle_invalid_proposal(
+                    task,
+                    validation
+                )
+                continue
+
+            if proposal.is_terminal:
+                await handle_terminal_proposal(
+                    task,
+                    proposal
+                )
+                continue
+
+            await check_action_safety(proposal)
+
+            if await is_stale(proposal, observation):
+                await record_stale_action(proposal)
+                continue
+
+            result = await execute_action(proposal)
+
+            updated_observation = (
+                await observe_action_outcome()
+            )
+
+            await update_execution_history(
+                task,
+                proposal,
+                result,
+                updated_observation
+            )
+
+    finally:
+
+        await cleanup_resources()
+```
+
+Convert this conceptual pseudocode into a robust implementation using existing services.
+
+Do not implement the entire system inside one large function.
+
+Separate orchestration, validation, observation, verification and recovery responsibilities.
+
+## 8. Coordinate-safe observation handling
+
+Preserve the existing Milestone 3 limitation:
+
+Screencast frames are not automatically considered coordinate-safe.
+
+Therefore:
+
+- Continue receiving screencast frames asynchronously.
+- Use screencasting for monitoring visual changes.
+- Use fresh coordinate-safe screenshots for action-producing LLM inference.
+- Preserve the exact image dimensions and coordinate transformation associated with each inference request.
+- Associate every proposal with its original observation.
+- Never apply coordinates generated from one image to an unrelated image.
+
+Use the existing screenshot fallback mechanism.
+
+The browser observation service must remain active while the LLM is processing an image.
+
+Do not send every screencast frame to the LLM.
+
+## 9. Action generation integration
+
+Reuse the existing `ActionGenerationService`.
+
+Each inference request must include:
+
+- Original user instruction.
+- Current coordinate-safe screenshot.
+- Current screenshot dimensions.
+- Current frame identifier.
+- Relevant execution history.
+- Current task progress.
+- Previous errors.
+- Available secret references.
+
+Continue using one action per inference request.
+
+Do not implement multi-action batching in this milestone.
+
+Allow only one action-producing inference request in flight per browser session.
+
+Use the existing Responses-style API adapter.
+
+Do not replace the working adapter with a generic Chat Completions implementation.
+
+## 10. Action freshness validation
+
+Implement `agent/stale_action_guard.py`.
+
+The current measured API latency is approximately 3.10 seconds on average in a small test.
+
+The browser may change during this interval.
+
+Before executing an action:
+
+1. Retrieve the original inference observation.
+2. Capture a fresh coordinate-safe screenshot.
+3. Verify browser target identity.
+4. Verify navigation generation.
+5. Verify viewport compatibility.
+6. Verify screenshot coordinate compatibility.
+7. Compare relevant visual regions.
+8. Check whether the intended interaction remains valid.
+
+For coordinate-based clicks, compare the region surrounding the proposed coordinates.
+
+For drag actions, compare both the source and destination regions.
+
+For scrolling, verify that the relevant viewport and scroll context remain compatible.
+
+For keyboard and text actions, check that the expected interaction context remains valid.
+
+Do not claim that screenshot comparison can reliably establish keyboard focus in every situation.
+
+When focus cannot be established safely, request a new action proposal or human assistance.
+
+If the action is stale:
+
+- Do not execute it.
+- Record the rejection.
+- Obtain a fresh observation.
+- Request a new inference.
+- Consume the appropriate retry budget.
+
+Use configurable visual comparison thresholds.
+
+Do not reject actions solely because an unrelated animation changed elsewhere on the page.
+
+Advanced stale-action optimization will be implemented in Milestone 6.
+
+## 11. Browser action execution
+
+Reuse the existing Milestone 2 browser action executor.
+
+Support the existing actions:
+
+```text
+move
+click
+double_click
+right_click
+type
+type_secret
+press_key
+keyboard_shortcut
+scroll
+drag
+wait
+navigate
+```
+
+Support terminal and control proposals:
+
+```text
+complete
+fail
+request_human
+```
+
+Terminal proposals must not be passed to the CDP action executor.
+
+Resolve secret references locally immediately before execution.
+
+Do not expose secret values to the model or execution history.
+
+Before every action, verify that the task is still active.
+
+Serialize all browser actions.
+
+Do not execute multiple actions concurrently against the same browser.
+
+Maintain the existing keyboard and mouse cleanup behavior during cancellation.
+
+## 12. Post-action observation
+
+Create `agent/outcome_observer.py`.
+
+After executing a browser action, obtain evidence of the resulting browser state.
+
+Use:
+
+- Existing screencast frame buffer.
+- Recent-frame history.
+- Visual change detection.
+- Visual stability detection.
+- Existing screenshot fallback.
+- Browser navigation and lifecycle events.
+
+Example flow:
+
+```text
+Execute action
+      |
+Record action completion time
+      |
+Observe newer browser frames
+      |
+Detect visual changes
+      |
+Wait for bounded stability
+      |
+Capture fresh screenshot
+      |
+Record outcome evidence
+```
+
+Do not always wait for a visual change before proceeding.
+
+Some successful browser actions may not produce visible changes.
+
+Do not use an unlimited wait for page stability.
+
+Use action-specific observation strategies.
+
+Examples:
+
+- Click: observe immediate changes and resulting page state.
+- Type: observe updated input state.
+- Navigate: wait for appropriate navigation events.
+- Scroll: observe the updated viewport.
+- Wait: capture a new observation after the requested duration.
+
+Ensure post-action evidence belongs to the correct browser target and navigation generation.
+
+## 13. Transient visual evidence
+
+Reuse the existing bounded recent-frame history.
+
+After an action, inspect recent frames for visual changes that may disappear before the next inference request.
+
+Examples:
+
+- Login success notification.
+- Form validation error.
+- Temporary toast message.
+- Loading indicator.
+- Temporary modal popup.
+
+Associate recent frames with the relevant action and observation interval.
+
+When necessary, provide a selected historical screenshot to the LLM for verification.
+
+If the configured API supports only one image per request, perform a separate verification request for the historical image.
+
+Do not assume multi-image support.
+
+Do not use historical screenshots for current coordinate-based action generation.
+
+Historical screenshots are evidence only.
+
+Do not claim a transient event occurred if it was not captured.
+
+## 14. Execution history
+
+Create `models/execution_step.py`.
+
+Record structured information for each execution step.
+
+Example:
+
+```python
+class ExecutionStep(BaseModel):
+    step_id: str
+    step_number: int
+    observation_id: int
+    proposed_action: dict
+    validation_result: dict
+    execution_result: dict | None
+    before_frame_id: int
+    after_frame_id: int | None
+    api_latency_ms: float
+    execution_latency_ms: float | None
+    observed_outcome: str | None
+    error: str | None
+```
+
+Record:
+
+- Proposed actions.
+- Rejected actions.
+- Executed actions.
+- API errors.
+- Validation errors.
+- Stale-action rejections.
+- Recovery attempts.
+- Verification results.
+
+Distinguish between:
+
+```text
+Action proposed
+Action validated
+Action dispatched
+Website outcome observed
+Task objective verified
+```
+
+These represent different levels of success.
+
+A successful CDP dispatch does not independently establish that the intended website behavior occurred.
+
+## 15. Outcome verification service
+
+Create `agent/outcome_verifier.py`.
+
+Implement visual verification using the existing vision API.
+
+Verification requests must be distinct from action-generation requests.
+
+Example verification prompt:
+
+```text
+You are a visual outcome verifier.
+
+Original user objective:
+Login and verify that the dashboard appears.
+
+Expected outcome:
+The dashboard is displayed.
+
+Analyze the supplied browser screenshot.
+
+Return whether the expected outcome is visibly supported.
+
+Do not infer success from previous action dispatches.
+
+Do not invent invisible application state.
+
+Return only a JSON verification result.
+```
+
+Example response:
+
+```json
+{
+  "status": "verified",
+  "observed_evidence": [
+    "Dashboard heading is visible",
+    "Application navigation menu is displayed"
+  ],
+  "missing_evidence": []
+}
+```
+
+Support verification statuses:
+
+```text
+verified
+not_verified
+inconclusive
+```
+
+Implement strict response parsing and validation.
+
+Verification responses must not contain executable browser actions.
+
+Use verification for:
+
+- Proposed task completion.
+- Explicit user-requested assertions.
+- Important expected outcomes.
+- Recovery decisions where necessary.
+
+Do not automatically make a separate verification API call after every minor browser action.
+
+The next action-generation inference can evaluate ordinary post-action observations.
+
+Use dedicated verification when the task objective requires confirmation.
+
+## 16. Task completion handling
+
+When the model proposes a `complete` action:
+
+1. Transition the task into VERIFYING.
+2. Capture a fresh browser screenshot.
+3. Retrieve relevant historical evidence where applicable.
+4. Construct a verification request.
+5. Send the evidence to the vision API.
+6. Validate the verification response.
+7. Determine whether the original objective is supported.
+
+If verified:
+
+- Mark the task COMPLETED.
+- Record the final screenshot.
+- Record the observed evidence.
+- Generate the final task result.
+
+If not verified:
+
+- Return to the autonomous execution loop where recovery remains possible.
+- Provide the missing evidence to the next action-generation request.
+
+If inconclusive:
+
+- Attempt bounded additional verification.
+- Request human assistance or terminate with an explicit inconclusive outcome when necessary.
+
+Do not mark tasks completed solely because the action-generation model returned `complete`.
+
+Recognize that verification using the same LLM is additional visual checking, not independent proof of hidden application behavior.
+
+## 17. Recovery manager
+
+Create `agent/recovery_manager.py`.
+
+Implement bounded recovery strategies for:
+
+- Invalid JSON responses.
+- Invalid action proposals.
+- Incorrect frame identifiers.
+- Invalid coordinates.
+- Stale observations.
+- Browser action errors.
+- Temporary API failures.
+- Unexpected page navigation.
+- Repeated actions.
+- Missing visual progress.
+- Verification failures.
+
+Recovery should normally involve:
+
+```text
+Record failure
+      |
+Capture fresh observation
+      |
+Update execution context
+      |
+Request alternative action
+```
+
+Do not blindly repeat the same action.
+
+Do not automatically retry an action if its previous execution may already have caused an external side effect.
+
+For uncertain submissions or irreversible actions, pause for human assistance.
+
+Implement configurable maximum recovery attempts.
+
+## 18. Repeated-action and no-progress detection
+
+Create `agent/progress_detector.py`.
+
+Detect potential execution loops.
+
+Examples:
+
+- Repeated clicks on the same coordinates.
+- Repeated scrolling without revealing new content.
+- Repeated navigation between the same pages.
+- Repeated typing into the same field.
+- Repeated wait actions.
+- Repeated completion proposals that fail verification.
+
+Use combinations of:
+
+- Action type.
+- Target coordinates.
+- Target description.
+- Current URL.
+- Image similarity.
+- Previous action results.
+- Task objective progress.
+
+Do not treat identical screenshots alone as definitive evidence of failure.
+
+Some actions may legitimately leave the visual state unchanged.
+
+When repeated behavior is detected:
+
+- Inform the LLM about the unsuccessful pattern.
+- Request an alternative approach.
+- Increment recovery counters.
+- Terminate or request human assistance when limits are exceeded.
+
+## 19. Pause, resume and cancellation
+
+Implement task control using AsyncIO events and cancellation mechanisms.
+
+### Pause
+
+When pause is requested:
+
+- Stop dispatching new browser actions.
+- Allow continuous browser observation to remain active.
+- Safely handle any action already in progress.
+- Transition to PAUSED.
+
+### Resume
+
+When resumed:
+
+- Obtain a fresh coordinate-safe screenshot.
+- Invalidate outdated action proposals.
+- Resume inference using current browser state.
+
+### Cancellation
+
+When cancellation is requested:
+
+- Prevent new inference requests.
+- Prevent new browser actions.
+- Cancel outstanding inference tasks where supported.
+- Discard responses received after cancellation.
+- Release pressed mouse buttons and keyboard modifiers where necessary.
+- Stop screencasting.
+- Close the browser connection.
+- Clean up browser resources.
+- Mark the task CANCELLED.
+
+Implement a final cancellation check immediately before each browser action dispatch.
+
+Do not claim that cancellation reverses actions already performed.
+
+## 20. Safety controller
+
+Create `agent/safety_controller.py`.
+
+Implement mandatory execution safeguards.
+
+- Restrict navigation to authorized HTTP and HTTPS origins.
+- Validate redirect destinations and newly opened browser targets.
+- Do not allow arbitrary CDP commands generated by the LLM.
+- Do not execute arbitrary Python, JavaScript or shell commands.
+- Treat screenshot content as untrusted.
+- Reject attempts to override the original user instruction.
+- Restrict secret use to authorized tasks and origins.
+- Pause for CAPTCHA and MFA.
+- Require confirmation for purchases, financial transactions, destructive operations and external submissions.
+- Do not bypass access controls.
+- Prevent sensitive screenshot transmission without authorization.
+- Keep browser debugging endpoints local.
+
+For automated testing, allow explicitly authorized ordinary interactions on the local test website.
+
+If an action's safety cannot be established from available information, request human assistance.
+
+Do not rely solely on the LLM's self-reported safety classification.
+
+## 21. Execution evidence
+
+Create `services/evidence_service.py`.
+
+Persist selected execution evidence using a structure similar to:
+
+```text
+runs/
+    task-id/
+        task.json
+        execution_history.jsonl
+        metrics.json
+        result.json
+
+        screenshots/
+            initial.png
+            step-001-before.png
+            step-001-after.png
+            step-002-before.png
+            step-002-after.png
+            final.png
+```
+
+Store:
+
+- Original task instruction.
+- Execution timestamps.
+- Validated action proposals.
+- Action results.
+- Selected screenshots.
+- Verification responses.
+- Failure information.
+- Final task status.
+
+Do not save every screencast frame.
+
+Implement configurable evidence retention.
+
+Redact sensitive text and secret values from persisted data.
+
+Use synthetic credentials during local testing.
+
+## 22. Execution metrics
+
+Create `services/execution_metrics.py`.
+
+Track:
+
+- Total task duration.
+- Total inference requests.
+- Total verification requests.
+- Total executed actions.
+- Total rejected proposals.
+- Total stale-action rejections.
+- Total recovery attempts.
+- Total API retries.
+- Average API latency.
+- Median API latency.
+- Maximum API latency.
+- Average action execution latency.
+- Average observation latency.
+- Average total action-cycle latency.
+- Time spent waiting for the browser.
+- Time spent waiting for the LLM.
+- Captured browser frames.
+- Frames sent to the LLM.
+- Token usage when available.
+
+Use monotonic high-resolution timers.
+
+Distinguish actual measurements from estimates.
+
+Do not report screencast FPS as AI decision-making FPS.
+
+## 23. Autonomous demonstration script
+
+Create `demo_autonomous.py`.
+
+Support command-line usage similar to:
+
+```bash
+python demo_autonomous.py \
+    --url http://localhost:8080/login \
+    --instruction "Login using the configured test credentials and verify that the dashboard appears." \
+    --max-steps 30 \
+    --timeout 300
+```
+
+Provide Windows-compatible command examples in the documentation.
+
+The demonstration must:
+
+1. Launch the local test website.
+2. Launch an isolated Microsoft Edge browser.
+3. Connect through the existing CDP client.
+4. Start continuous observation.
+5. Navigate to the target URL.
+6. Initialize the task context.
+7. Generate the first action using the real vision API.
+8. Validate and execute the action.
+9. Observe the resulting browser state.
+10. Generate subsequent actions automatically.
+11. Continue until completion, failure, cancellation or timeout.
+12. Verify the final task objective.
+13. Save execution evidence.
+14. Print actual performance metrics.
+15. Clean up browser and API resources.
+
+The demonstration must not contain hardcoded browser interaction coordinates.
+
+Do not require manual approval for every authorized local test interaction.
+
+Do not use predetermined action sequences during real-provider execution.
+
+## 24. Local test website scenarios
+
+Extend the existing test website with complete multi-step workflows.
+
+### Scenario A: Successful login
+
+Provide:
+
+- Username input.
+- Password input.
+- Sign In button.
+- Temporary success notification.
+- Dashboard page.
+
+Instruction:
+
+```text
+Login using the configured test credentials and verify that the dashboard appears.
+```
+
+### Scenario B: Invalid login
+
+Provide an invalid credential scenario with a visible error notification.
+
+Instruction:
+
+```text
+Attempt login using the invalid test credentials and verify that an error message appears.
+```
+
+### Scenario C: Form completion
+
+Provide:
+
+- Name input.
+- Email input.
+- Dropdown.
+- Checkbox.
+- Radio button.
+- Submit button.
+- Confirmation message.
+
+Instruction:
+
+```text
+Complete the form with the provided test information and verify the confirmation message.
+```
+
+### Scenario D: Navigation and scrolling
+
+Provide multiple pages and content outside the initial viewport.
+
+Instruction:
+
+```text
+Navigate to the information page, scroll to the bottom and verify that the contact section is visible.
+```
+
+### Scenario E: Transient notification
+
+Provide a temporary notification that disappears automatically.
+
+Instruction:
+
+```text
+Trigger the notification and verify whether the success message appears.
+```
+
+Use synthetic data.
+
+The agent must determine actions from screenshots and instructions.
+
+Do not provide selectors, predefined coordinates or expected action sequences to the real LLM.
+
+## 25. Project structure
+
+Extend the existing repository:
+
+```text
+backend/
+    app/
+        agent/
+            orchestrator.py
+            task_manager.py
+            task_state_machine.py
+            task_context.py
+            stale_action_guard.py
+            outcome_observer.py
+            outcome_verifier.py
+            recovery_manager.py
+            progress_detector.py
+            safety_controller.py
+
+        models/
+            tasks.py
+            execution_step.py
+            verification.py
+            task_result.py
+
+        services/
+            evidence_service.py
+            execution_metrics.py
+
+    tests/
+        test_task_manager.py
+        test_task_state_machine.py
+        test_task_context.py
+        test_orchestrator.py
+        test_stale_action_guard.py
+        test_outcome_verifier.py
+        test_recovery_manager.py
+        test_progress_detector.py
+        test_task_cancellation.py
+        test_autonomous_integration.py
+
+    demo_autonomous.py
+```
+
+Adapt this structure to the existing repository.
+
+Reuse existing services and models instead of introducing incompatible duplicates.
+
+## 26. Testing requirements
+
+Implement unit tests for:
+
+- Valid and invalid task state transitions.
+- Task execution limits.
+- Context construction.
+- Execution history truncation.
+- Autonomous loop termination.
+- Invalid proposal recovery.
+- Repeated-action detection.
+- No-progress detection.
+- Stale-action rejection.
+- Verification response parsing.
+- Completion verification.
+- False completion rejection.
+- Pause and resume.
+- Cancellation during inference.
+- Cancellation before action dispatch.
+- API timeout handling.
+- Resource cleanup.
+- Secret redaction.
+- Safety restrictions.
+
+Implement deterministic integration tests using the existing mock provider and a real Microsoft Edge browser.
+
+Implement separate opt-in integration tests using the actual configured Terra API.
+
+Test multi-step execution on the local website.
+
+Verify actual website outcomes using the controlled test website's expected results, independently of the model's reported completion status.
+
+Preserve all existing regression tests.
+
+Investigate any test regressions.
+
+Do not report mocked execution as real autonomous AI execution.
+
+## 27. Acceptance criteria
+
+Milestone 5 is complete when:
+
+- The user provides a URL and a single natural language instruction.
+- The agent initializes a real browser session.
+- The agent continuously observes browser frames.
+- The agent generates actions using the real vision API.
+- Validated actions execute automatically through CDP.
+- Updated browser screenshots influence subsequent decisions.
+- The agent maintains execution context across multiple requests.
+- The agent rejects stale actions.
+- The agent recovers from bounded execution failures.
+- The agent detects repeated-action loops.
+- The agent supports pause, resume and cancellation.
+- The agent verifies the final task objective.
+- Execution evidence and actual performance metrics are recorded.
+- At least one multi-step task completes successfully using the real configured vision API.
+- Existing browser functionality and regression tests remain working.
+
+Implement actual working code.
+
+Do not leave core functionality as TODOs or placeholder implementations.
+
+Do not implement the Angular frontend, speculative inference, multi-action batching or advanced latency optimization yet.
+
+Run all available tests.
+
+Report:
+
+- Implemented components.
+- Regression test results.
+- Real autonomous integration results.
+- Number of actions per task.
+- Number of API requests per task.
+- Actual task completion time.
+- Average inference latency.
+- Recovery and stale-action statistics.
+- Verified website outcomes.
+- Remaining technical limitations.
