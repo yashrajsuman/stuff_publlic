@@ -1,0 +1,419 @@
+# Milestone 1: Browser Initialization and Direct CDP Communication
+
+Implement the foundational browser connectivity layer for a vision-based autonomous AI browser agent.
+
+## Technical constraints
+
+Use:
+
+- Python 3.11+
+- AsyncIO
+- WebSockets
+- HTTPX
+- Pydantic
+- Python subprocess APIs
+- Chrome DevTools Protocol (CDP)
+- Microsoft Edge as the primary browser
+- Google Chrome as an alternative
+
+Do not use Selenium, Playwright, Puppeteer, WebDriver, PyAutoGUI or browser extensions.
+
+Communicate directly with the browser through CDP over WebSocket.
+
+Do not implement LLM integration, frontend, autonomous execution or continuous screencasting in this milestone.
+
+## 1. Browser Session Manager
+
+Implement `browser/session_manager.py`.
+
+The browser session manager must launch an isolated Chromium-based browser process with remote debugging enabled.
+
+Example browser launch command:
+
+```cmd
+msedge.exe --remote-debugging-port=9222 --user-data-dir="C:\AI-Browser"
+```
+
+Implement:
+
+- Automatic discovery of Microsoft Edge and Google Chrome executable paths.
+- Configurable browser executable path.
+- Dynamic debugging port allocation.
+- Unique temporary browser profile for each session.
+- Configurable browser viewport dimensions.
+- Browser process startup using Python subprocess APIs.
+- Browser startup timeout.
+- Browser readiness detection.
+- Browser process health monitoring.
+- Graceful browser termination.
+- Temporary profile cleanup.
+- Handling unexpected browser termination.
+
+Use an isolated browser profile instead of the user's existing personal browser profile.
+
+Keep the remote debugging interface restricted to localhost.
+
+Where supported, use `--remote-debugging-port=0` and discover the allocated port through the browser profile's `DevToolsActivePort` file.
+
+## 2. Browser target discovery
+
+After launching the browser, query:
+
+```http
+GET http://127.0.0.1:{port}/json/version
+```
+
+Retrieve browser version and protocol information.
+
+Then query:
+
+```http
+GET http://127.0.0.1:{port}/json/list
+```
+
+Example response:
+
+```json
+[
+  {
+    "id": "target-id",
+    "type": "page",
+    "title": "New Tab",
+    "url": "about:blank",
+    "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/target-id"
+  }
+]
+```
+
+Identify the correct page target and extract its `webSocketDebuggerUrl`.
+
+Implement typed Pydantic models for browser targets and browser session metadata.
+
+Do not assume the first returned target is always the correct page.
+
+Handle missing targets, multiple targets and unavailable debugging endpoints.
+
+## 3. Asynchronous CDP client
+
+Implement `browser/cdp_client.py`.
+
+Establish a persistent WebSocket connection to the selected browser target.
+
+CDP requests use the following structure:
+
+```json
+{
+  "id": 1,
+  "method": "Page.enable",
+  "params": {}
+}
+```
+
+Successful responses:
+
+```json
+{
+  "id": 1,
+  "result": {}
+}
+```
+
+Error responses:
+
+```json
+{
+  "id": 1,
+  "error": {
+    "code": -32601,
+    "message": "Method not found"
+  }
+}
+```
+
+Asynchronous browser events:
+
+```json
+{
+  "method": "Page.loadEventFired",
+  "params": {
+    "timestamp": 123456.78
+  }
+}
+```
+
+Implement:
+
+- Incremental unique request IDs.
+- Request serialization.
+- Response deserialization.
+- Request-response correlation.
+- Pending request futures using AsyncIO.
+- A dedicated WebSocket receiver task.
+- Event subscription and dispatch.
+- Configurable command timeouts.
+- CDP protocol error handling.
+- Connection state tracking.
+- Graceful disconnection.
+- Cleanup of unresolved pending futures.
+- Handling unexpected connection termination.
+
+Use a single WebSocket receiver to process incoming messages.
+
+Route messages containing request IDs to their corresponding pending futures.
+
+Route messages containing method names to registered event subscribers.
+
+Do not allow multiple coroutines to call WebSocket receive concurrently.
+
+Do not block the receiver while executing event handlers.
+
+Expose an interface similar to:
+
+```python
+class CDPClient:
+
+    async def connect(self):
+        ...
+
+    async def send(
+        self,
+        method: str,
+        params: dict | None = None,
+        timeout: float = 10
+    ) -> dict:
+        ...
+
+    def subscribe(self, event_name: str, callback):
+        ...
+
+    async def disconnect(self):
+        ...
+```
+
+Example usage:
+
+```python
+await cdp.connect()
+
+await cdp.send("Page.enable")
+
+await cdp.send(
+    "Page.navigate",
+    {"url": "https://example.com"}
+)
+```
+
+## 4. Browser navigation
+
+Implement a generic browser navigation service.
+
+Use:
+
+```json
+{
+  "method": "Page.navigate",
+  "params": {
+    "url": "https://example.com"
+  }
+}
+```
+
+Subscribe to:
+
+- `Page.loadEventFired`
+- `Page.domContentEventFired`
+- `Page.frameNavigated`
+- `Page.lifecycleEvent`
+
+Enable lifecycle events using:
+
+```json
+{
+  "method": "Page.setLifecycleEventsEnabled",
+  "params": {
+    "enabled": true
+  }
+}
+```
+
+Implement:
+
+- URL validation.
+- Navigation timeout.
+- Navigation error detection.
+- Main-frame navigation tracking.
+- Current page URL tracking.
+- Event-driven page readiness detection.
+
+Avoid relying exclusively on fixed sleep durations.
+
+Register event listeners before initiating navigation to avoid missing fast browser events.
+
+Handle same-document navigation separately where necessary.
+
+## 5. Screenshot capture
+
+Implement `browser/screenshot_service.py`.
+
+Use:
+
+```json
+{
+  "method": "Page.captureScreenshot",
+  "params": {
+    "format": "png",
+    "fromSurface": true,
+    "captureBeyondViewport": false
+  }
+}
+```
+
+CDP returns base64-encoded screenshot data.
+
+Decode the screenshot into image bytes and save it as a PNG file.
+
+Retrieve viewport information using:
+
+```json
+{
+  "method": "Page.getLayoutMetrics"
+}
+```
+
+Implement a screenshot data model containing:
+
+```python
+class BrowserScreenshot:
+    screenshot_id: str
+    timestamp: float
+    image_bytes: bytes
+    image_width: int
+    image_height: int
+    viewport_width: float
+    viewport_height: float
+    page_url: str
+    metadata: dict
+```
+
+Ensure the screenshot represents the visible browser viewport.
+
+Do not capture the entire operating system desktop.
+
+Continuous screenshot capture will be implemented in a later milestone.
+
+## 6. Configuration
+
+Implement environment-based configuration:
+
+```env
+BROWSER_TYPE=edge
+BROWSER_EXECUTABLE_PATH=
+BROWSER_DEBUG_HOST=127.0.0.1
+BROWSER_DEBUG_PORT=0
+BROWSER_STARTUP_TIMEOUT=20
+BROWSER_COMMAND_TIMEOUT=10
+BROWSER_VIEWPORT_WIDTH=1280
+BROWSER_VIEWPORT_HEIGHT=720
+BROWSER_PROFILE_DIRECTORY=
+```
+
+Validate configuration values.
+
+Do not hardcode machine-specific paths.
+
+## 7. Project structure
+
+Create or adapt the following structure:
+
+```text
+backend/
+    app/
+        config.py
+
+        browser/
+            __init__.py
+            session_manager.py
+            cdp_client.py
+            target_discovery.py
+            navigation_service.py
+            screenshot_service.py
+
+        models/
+            browser.py
+            screenshot.py
+
+    tests/
+        test_cdp_client.py
+        test_target_discovery.py
+        test_browser_session.py
+
+    demo.py
+    requirements.txt
+    .env.example
+```
+
+Inspect the existing repository before making changes.
+
+Reuse compatible existing modules.
+
+## 8. Demonstration script
+
+Implement `demo.py` to perform the following sequence:
+
+1. Initialize the browser session manager.
+2. Launch Microsoft Edge with an isolated profile.
+3. Discover the browser debugging endpoint.
+4. Discover the page target.
+5. Establish the CDP WebSocket connection.
+6. Enable the required CDP domains.
+7. Navigate to `https://example.com`.
+8. Wait for page readiness.
+9. Retrieve viewport metadata.
+10. Capture a browser screenshot.
+11. Save the screenshot locally.
+12. Print browser and screenshot metadata.
+13. Disconnect from CDP.
+14. Terminate the browser process.
+15. Clean up the temporary browser profile.
+
+Ensure resources are cleaned up even when an exception occurs.
+
+## 9. Testing
+
+Implement tests for:
+
+- CDP request-response correlation.
+- Concurrent CDP requests.
+- Asynchronous browser event dispatch.
+- CDP command timeouts.
+- Invalid CDP responses.
+- Browser target discovery.
+- Browser startup failure.
+- Unexpected WebSocket disconnection.
+- Screenshot decoding.
+- Resource cleanup.
+
+Use mocked WebSocket responses for unit tests and a real browser for integration tests.
+
+## 10. Acceptance criteria
+
+This milestone is complete when:
+
+- Python successfully launches an isolated Edge or Chrome instance.
+- The debugging endpoint is discovered automatically.
+- A persistent CDP WebSocket connection is established.
+- CDP commands execute successfully.
+- Browser events are received asynchronously.
+- The browser navigates to the requested URL.
+- A real browser viewport screenshot is captured and saved.
+- Screenshot dimensions and viewport metadata are available.
+- The browser shuts down correctly.
+- No browser automation framework is used.
+
+Implement the actual working code and run the available tests.
+
+Do not leave core functionality as placeholders.
+
+Do not implement subsequent milestones yet.
+
+Report any functionality that could not be tested in the current environment.
