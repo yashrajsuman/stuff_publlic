@@ -1,0 +1,1169 @@
+# Milestone 7.3 — Angular Frontend and Real-Time Agent Dashboard
+
+Continue the existing Milestones 1–7.2 implementation by building an Angular frontend that integrates with the existing FastAPI REST APIs, structured event WebSocket and binary browser-frame WebSocket.
+
+Inspect the existing repository, backend source code, OpenAPI schemas, streaming protocol implementation and README before writing frontend code.
+
+Use the actual implemented backend contracts as the source of truth. Do not assume that every endpoint or schema from previous implementation prompts exists exactly as originally specified.
+
+Do not rewrite the existing browser engine, LLM provider, autonomous execution loop or CDP infrastructure.
+
+## 1. Existing implementation status
+
+The backend currently provides:
+
+- Direct CDP browser communication.
+- Persistent Microsoft Edge runtime.
+- Isolated browser contexts.
+- Coordinate-based browser interaction.
+- Continuous browser observation.
+- Vision-based LLM inference.
+- Autonomous task execution.
+- Authenticated FastAPI REST APIs.
+- Structured event WebSockets.
+- Binary browser-frame WebSockets.
+- Single-use streaming authentication tickets.
+- Event replay and resynchronization.
+- Heartbeat handling.
+- Bounded frame queues.
+- Execution evidence and performance metrics.
+
+Latest verification:
+
+- 114 regression tests passed.
+- Four opt-in provider tests skipped.
+- Real Edge streaming integration passed.
+- Separate real-provider streaming integration passed.
+- Three browser actions and six inference requests were recorded.
+- Both requested local website interactions were independently confirmed.
+
+One measured streaming run recorded:
+
+- 41 transmitted frames.
+- 0.82 average preview FPS.
+- 42.7 KB average packet size.
+- 51.8 ms server capture-to-send latency.
+- Zero dropped preview frames.
+- 35.1 KB/s throughput.
+- All 32 received CDP frames acknowledged.
+
+These measurements are from one run and are not performance guarantees.
+
+Known limitations:
+
+- Human assistance approval is not resumable.
+- Autonomous execution is restricted to authorized loopback test sites.
+- Task state is stored in memory.
+- Comparative streaming overhead benchmarks are incomplete.
+- Visual verification may fail despite successful website interactions.
+
+Preserve all existing safety restrictions.
+
+## 2. Technology stack
+
+Use:
+
+- Angular, using a stable version compatible with the installed Node.js environment.
+- TypeScript with strict type checking.
+- Angular standalone components.
+- Angular Signals for local and shared reactive state.
+- RxJS for asynchronous communication where appropriate.
+- Angular HttpClient.
+- Angular Router.
+- Native browser WebSocket API.
+- Reactive Forms.
+- SCSS.
+- HTML Canvas API or efficient image rendering for browser previews.
+- Native browser performance measurement APIs.
+
+Use Angular CLI for project initialization and build configuration.
+
+Verify the installed Node.js, npm and Angular CLI versions before creating the application.
+
+Do not introduce React, Next.js, Socket.IO, WebRTC, NgRx or unnecessary frontend infrastructure.
+
+Do not use an iframe to display the target website.
+
+The preview must display the actual browser frames received from the backend.
+
+## 3. Project structure
+
+Create a frontend directory if one does not already exist.
+
+Suggested structure:
+
+```text
+frontend/
+    src/
+        app/
+            core/
+                config/
+                    api.config.ts
+
+                models/
+                    task.model.ts
+                    event.model.ts
+                    frame.model.ts
+                    metrics.model.ts
+                    assistance.model.ts
+
+                services/
+                    auth.service.ts
+                    task-api.service.ts
+                    browser-api.service.ts
+                    evidence-api.service.ts
+                    metrics-api.service.ts
+                    event-stream.service.ts
+                    frame-stream.service.ts
+                    stream-ticket.service.ts
+                    frame-decoder.service.ts
+
+                interceptors/
+                    auth.interceptor.ts
+                    error.interceptor.ts
+
+                state/
+                    agent.store.ts
+                    browser.store.ts
+                    connection.store.ts
+
+            features/
+                dashboard/
+                    dashboard.component.ts
+                    dashboard.component.html
+                    dashboard.component.scss
+
+                task-configuration/
+                    task-configuration.component.ts
+
+                browser-preview/
+                    browser-preview.component.ts
+
+                execution-timeline/
+                    execution-timeline.component.ts
+
+                task-controls/
+                    task-controls.component.ts
+
+                task-metrics/
+                    task-metrics.component.ts
+
+                assistance/
+                    assistance.component.ts
+
+                task-result/
+                    task-result.component.ts
+
+            shared/
+                components/
+                    status-indicator/
+                    loading-indicator/
+                    error-message/
+                    empty-state/
+
+            app.component.ts
+            app.config.ts
+            app.routes.ts
+
+        environments/
+            environment.ts
+            environment.development.ts
+```
+
+Adapt the structure to the repository and selected Angular version.
+
+Avoid unnecessarily duplicating services or state.
+
+## 4. Application layout
+
+Implement a desktop-first responsive dashboard.
+
+Desktop layout:
+
+```text
+--------------------------------------------------------
+ Header | Backend status | Browser status | Settings
+--------------------------------------------------------
+ Target URL
+ Natural language task instruction
+ Advanced execution settings
+ Run | Pause | Resume | Cancel
+--------------------------------------------------------
+ Live Browser Preview       | Agent Activity Timeline
+                            |
+                            |
+--------------------------------------------------------
+ Task Metrics               | Verification Status
+--------------------------------------------------------
+```
+
+Use CSS Grid and Flexbox.
+
+On smaller screens, stack the browser preview, activity timeline and metrics vertically.
+
+Use a clean, professional developer-tool interface.
+
+Prioritize functionality over decorative animations.
+
+## 5. Backend configuration
+
+Configure the backend URL through Angular environment configuration.
+
+Example:
+
+```typescript
+export const environment = {
+  production: false,
+  apiBaseUrl: 'http://127.0.0.1:8000/api/v1',
+  wsBaseUrl: 'ws://127.0.0.1:8000/api/v1'
+};
+```
+
+Adapt URLs to the actual backend configuration.
+
+Support configurable HTTP and WebSocket base URLs.
+
+Do not hardcode backend URLs throughout components.
+
+Use an Angular development proxy where appropriate, ensuring WebSocket upgrades are supported.
+
+Preserve backend Origin validation and local-access restrictions.
+
+## 6. Application authentication
+
+Integrate the existing backend application-token authentication.
+
+Provide a local connection configuration screen or dialog where the user can enter the application API token.
+
+Requirements:
+
+- Keep the token in memory by default.
+- Mask the token input.
+- Attach the token to authorized REST requests through an Angular HTTP interceptor.
+- Do not attach credentials to unrelated external URLs.
+- Do not include the application token in WebSocket URLs.
+- Do not embed the token in the Angular source code.
+- Do not store the vision-provider API key in the frontend.
+- Do not log authentication headers.
+- Do not persist credentials in localStorage by default.
+
+Use the existing backend stream-ticket mechanism for WebSocket authentication.
+
+Display meaningful authentication and connectivity errors.
+
+## 7. Backend connection status
+
+Integrate the existing health endpoints.
+
+Expected endpoints:
+
+```http
+GET /api/v1/health/live
+GET /api/v1/health/ready
+GET /api/v1/browser/status
+```
+
+Verify actual endpoint paths and response schemas.
+
+Display:
+
+- Backend connected or disconnected.
+- Backend readiness.
+- Browser runtime status.
+- Provider configuration status.
+- Active task status.
+
+Do not make paid vision API requests from the frontend for health monitoring.
+
+Use bounded periodic health polling.
+
+Stop polling when the relevant service is destroyed.
+
+Do not confuse a configured provider with a successfully verified provider connection.
+
+## 8. Task configuration component
+
+Implement an Angular Reactive Form.
+
+Fields:
+
+- Target URL.
+- Natural language instruction.
+- Browser type.
+- Viewport width.
+- Viewport height.
+- Maximum execution steps.
+- Task timeout.
+- Inference budget, if supported.
+- Recovery budget, if supported.
+- Execution mode.
+- Authorized secret references, if supported.
+
+Default values should match existing backend defaults.
+
+Example task:
+
+```json
+{
+  "url": "http://localhost:8080",
+  "instruction": "Click the status button and verify the notification.",
+  "browser": "edge",
+  "max_steps": 30,
+  "timeout_seconds": 300,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "execution_mode": "autonomous"
+}
+```
+
+Validate the actual backend request model.
+
+Expose advanced settings through an expandable section.
+
+Do not allow unsupported browser options.
+
+Clearly indicate that autonomous execution currently supports only authorized local test sites.
+
+Do not collect raw credentials in ordinary task fields when the existing backend requires secret references.
+
+## 9. REST API services
+
+Implement typed Angular services for the existing backend endpoints.
+
+Task API:
+
+```http
+POST /api/v1/tasks
+GET /api/v1/tasks
+GET /api/v1/tasks/{task_id}
+GET /api/v1/tasks/{task_id}/result
+GET /api/v1/tasks/{task_id}/steps
+```
+
+Task controls:
+
+```http
+POST /api/v1/tasks/{task_id}/pause
+POST /api/v1/tasks/{task_id}/resume
+POST /api/v1/tasks/{task_id}/cancel
+```
+
+Browser API:
+
+```http
+GET /api/v1/browser/status
+POST /api/v1/browser/start
+POST /api/v1/browser/stop
+```
+
+Observation and evidence:
+
+```http
+GET /api/v1/tasks/{task_id}/screenshot
+GET /api/v1/tasks/{task_id}/evidence
+GET /api/v1/tasks/{task_id}/evidence/{evidence_id}
+```
+
+Metrics:
+
+```http
+GET /api/v1/tasks/{task_id}/metrics
+GET /api/v1/tasks/{task_id}/stream-metrics
+```
+
+Streaming authentication:
+
+```http
+POST /api/v1/tasks/{task_id}/stream-ticket
+```
+
+Inspect actual backend routes before implementing each method.
+
+Use strongly typed request and response interfaces.
+
+Do not use TypeScript `any` for core API models.
+
+Handle HTTP errors centrally.
+
+## 10. Centralized frontend state
+
+Implement an Angular Signals-based application store.
+
+Maintain:
+
+- Backend connection state.
+- Browser runtime state.
+- Active task identifier.
+- Current task configuration.
+- Current task status.
+- Current execution action.
+- Execution timeline.
+- Latest event sequence.
+- Event WebSocket connection state.
+- Frame WebSocket connection state.
+- Latest frame metadata.
+- Task metrics.
+- Streaming metrics.
+- Verification status.
+- Pending assistance request.
+- Final task result.
+- Error state.
+
+Use computed signals for derived state.
+
+Example:
+
+```typescript
+readonly isTaskRunning = computed(() => {
+  return this.activeTask() !== null &&
+    !this.isTerminalState();
+});
+```
+
+Adapt terminal-state detection to the actual backend state machine.
+
+Do not create separate conflicting task states in individual components.
+
+Keep high-frequency image rendering separate from ordinary application state.
+
+Do not store every received image in Angular Signals.
+
+## 11. Task execution lifecycle
+
+Implement the following flow:
+
+```text
+User submits task
+        |
+Validate form
+        |
+POST /tasks
+        |
+Receive task ID
+        |
+Initialize frontend task state
+        |
+Request event and frame tickets
+        |
+Connect both WebSockets
+        |
+Receive task snapshot
+        |
+Render browser frames and events
+        |
+Receive terminal task status
+        |
+Retrieve final result and metrics
+```
+
+The task creation HTTP request must not block until execution finishes.
+
+Prevent duplicate task submissions.
+
+Disable task creation while another task is active, consistent with backend concurrency restrictions.
+
+Handle tasks that complete before WebSocket connections are established.
+
+Use REST task status as the authoritative fallback when streaming is unavailable.
+
+## 12. Event WebSocket service
+
+Implement a dedicated event-stream service using the native WebSocket API.
+
+Connect to the actual event endpoint, expected to be:
+
+```text
+/api/v1/ws/tasks/{task_id}/events
+```
+
+Before connecting:
+
+1. Request a short-lived event-stream ticket.
+2. Construct the authorized WebSocket URL.
+3. Establish the connection.
+4. Receive the initial task snapshot.
+5. Process subsequent events.
+
+Handle:
+
+- Connection opening.
+- JSON message parsing.
+- Protocol version validation.
+- Task identifier validation.
+- Event sequence tracking.
+- Duplicate event detection.
+- Event replay.
+- Resynchronization.
+- Heartbeats.
+- Terminal events.
+- Unexpected disconnection.
+- Authentication failure.
+
+Never print ticket-bearing WebSocket URLs to the browser console.
+
+Use runtime validation for incoming message structures. TypeScript interfaces alone are not sufficient.
+
+## 13. Event reconnection
+
+Implement bounded exponential-backoff reconnection.
+
+Suggested delays:
+
+```text
+500 ms
+1 second
+2 seconds
+4 seconds
+8 seconds
+```
+
+Add randomized jitter and a configurable maximum retry count.
+
+Request a new single-use authentication ticket for every reconnection attempt.
+
+Send the last successfully processed event sequence using the backend-supported replay mechanism.
+
+Expected query parameter:
+
+```text
+after_sequence
+```
+
+Verify its actual semantics.
+
+If the backend reports that replay history is unavailable:
+
+- Mark the timeline as potentially incomplete.
+- Process the authoritative task snapshot.
+- Retrieve execution history through REST where available.
+- Resume live event processing.
+
+Do not restart the autonomous task when reconnecting a viewer.
+
+Do not reconnect indefinitely after a terminal task state.
+
+## 14. Frame WebSocket service
+
+Implement a separate service for browser-frame streaming.
+
+Expected endpoint:
+
+```text
+/api/v1/ws/tasks/{task_id}/frames
+```
+
+Use a dedicated frame-stream ticket.
+
+Set:
+
+```typescript
+websocket.binaryType = 'arraybuffer';
+```
+
+Handle:
+
+- Binary frame packets.
+- JSON control messages.
+- Heartbeat messages.
+- Connection termination.
+- Reconnection.
+- Stream-ended messages.
+- Invalid frame packets.
+
+The frame service must operate independently of the structured event service.
+
+Do not make LLM API calls from the frontend.
+
+Do not request a new backend screenshot for every browser-preview update.
+
+## 15. Binary frame decoder
+
+Inspect the existing backend binary protocol implementation.
+
+The intended protocol is:
+
+```text
+Bytes 0–3: BFRM magic identifier
+Byte 4: Protocol version
+Bytes 5–8: Metadata length, unsigned 32-bit big-endian
+Next N bytes: UTF-8 JSON metadata
+Remaining bytes: Encoded image
+```
+
+Implement a decoder using:
+
+- ArrayBuffer.
+- DataView.
+- Uint8Array.
+- TextDecoder.
+- Blob.
+
+Conceptual implementation:
+
+```typescript
+const view = new DataView(buffer);
+
+const version = view.getUint8(4);
+
+const metadataLength = view.getUint32(5, false);
+
+const metadataStart = 9;
+
+const metadataEnd = metadataStart + metadataLength;
+```
+
+Validate:
+
+- Minimum packet length.
+- Magic identifier.
+- Supported protocol version.
+- Metadata length.
+- Metadata boundaries.
+- Maximum packet size.
+- JSON structure.
+- Task identifier.
+- Frame identifier.
+- Timestamp.
+- Supported image format.
+- Frame dimensions.
+- Nonempty image payload.
+
+Reject malformed packets safely.
+
+Do not render frames belonging to another task.
+
+Use the actual backend protocol if it differs from the intended specification.
+
+## 16. Browser preview component
+
+Implement a high-performance browser-preview component.
+
+Render actual streamed JPEG or PNG images.
+
+Prefer an efficient rendering pipeline using:
+
+```text
+WebSocket binary packet
+        |
+Binary frame decoder
+        |
+Image Blob
+        |
+createImageBitmap
+        |
+Canvas rendering
+```
+
+Provide a compatible fallback using an HTML image element and object URLs if necessary.
+
+Requirements:
+
+- Preserve the original image aspect ratio.
+- Support responsive container resizing.
+- Avoid image distortion.
+- Avoid layout changes for every received frame.
+- Display the latest available browser image.
+- Maintain a bounded pending-frame buffer.
+- Release previous ImageBitmap resources.
+- Revoke unused object URLs.
+- Clean up rendering resources on component destruction.
+
+Do not retain an unlimited browser-frame history.
+
+Do not draw frames belonging to a previously selected task.
+
+Handle asynchronous image decoding so older frames cannot overwrite newer frames.
+
+## 17. Rendering performance
+
+Keep browser-frame processing independent of Angular's ordinary change-detection cycle.
+
+Where appropriate:
+
+- Process WebSocket frame messages outside Angular's zone.
+- Decode images asynchronously.
+- Use requestAnimationFrame for rendering.
+- Retain only the latest pending frame.
+- Drop outdated frames when rendering falls behind.
+- Publish aggregated metrics at bounded intervals.
+
+If the application uses zoneless Angular, use the equivalent architecture without introducing unnecessary Zone.js dependencies.
+
+Do not trigger a complete dashboard re-render for every browser frame.
+
+Do not update multiple Angular Signals for every received image.
+
+Ensure memory usage remains bounded during long-running tasks.
+
+## 18. Browser preview states
+
+Support the following states:
+
+- No active task.
+- Connecting.
+- Waiting for first frame.
+- Live.
+- Temporarily disconnected.
+- Reconnecting.
+- Paused.
+- Waiting for assistance.
+- Task completed.
+- Task failed.
+- Stream ended.
+
+When disconnected, preserve the last received image but clearly mark it as stale.
+
+Do not present a frozen image as a live browser stream.
+
+When a task completes, retain the final authorized preview or retrieve the final screenshot through the REST API.
+
+Display:
+
+- Current observed URL, when available.
+- Image resolution.
+- Latest frame timestamp.
+- Measured preview FPS.
+- Connection state.
+
+Do not expose the raw CDP debugging URL.
+
+## 19. Execution timeline
+
+Implement a real-time execution timeline using structured backend events.
+
+Display entries such as:
+
+```text
+Browser initialized
+Page navigation completed
+Agent analyzing screenshot
+Click action proposed
+Action validated
+Click dispatched
+Visual verification started
+Expected outcome observed
+Task completed
+```
+
+Each timeline entry should include:
+
+- Timestamp.
+- Event type.
+- Action description.
+- Status.
+- Duration, if available.
+- Associated step number.
+- Sanitized error details, if available.
+
+Use event identifiers and sequence numbers to prevent duplicates.
+
+Support automatic scrolling to the newest event.
+
+Allow the user to disable automatic scrolling.
+
+Bound the number of rendered timeline entries.
+
+Use virtual scrolling if necessary for long histories.
+
+Do not display hidden model reasoning or raw provider payloads.
+
+## 20. Action visualization
+
+Implement read-only action visualization overlays when backend metadata supports them.
+
+Support:
+
+- Click indicators.
+- Target-coordinate indicators.
+- Current action labels.
+- Historical action annotations.
+
+Map reference-image coordinates into the displayed browser-preview rectangle.
+
+Account for:
+
+- Original reference dimensions.
+- Displayed image dimensions.
+- Aspect-ratio scaling.
+- Letterboxing.
+- Canvas resizing.
+
+Only display a click marker as a current-frame annotation when the action reference and displayed frame are known to correspond.
+
+Otherwise, label it as a historical action or omit the overlay.
+
+Do not permanently modify the underlying browser image.
+
+Do not send mouse or keyboard events from the preview component to the backend.
+
+Manual browser control is outside this milestone.
+
+## 21. Basic task controls
+
+Connect existing REST endpoints to:
+
+- Run.
+- Pause.
+- Resume.
+- Cancel.
+
+Enable or disable controls based on authoritative task state and backend capabilities.
+
+Show pending transition states while requests are processing.
+
+Do not immediately mark a task as paused or cancelled merely because an HTTP request was accepted.
+
+Wait for the confirmed backend state transition.
+
+Handle HTTP 409 state conflicts.
+
+Do not introduce new backend task-control behavior in this milestone.
+
+Advanced execution controls will be implemented separately.
+
+## 22. Human assistance display
+
+Subscribe to assistance-related events.
+
+Display:
+
+- Assistance reason.
+- Requested action.
+- Current task state.
+- Relevant screenshot reference.
+- Supported response options.
+
+The current backend does not retain a safe resumable pending action.
+
+Therefore:
+
+- Do not present approval as a functioning resume mechanism.
+- Disable unsupported approval controls.
+- Display a clear explanation of the current limitation.
+- Expose cancellation only where supported.
+
+Do not automatically approve actions.
+
+Do not bypass backend safety checks.
+
+Human assistance resumption will be addressed in a separate milestone.
+
+## 23. Task metrics component
+
+Display actual backend metrics.
+
+Include:
+
+- Task elapsed time.
+- Executed browser actions.
+- Inference request count.
+- Verification request count.
+- Recovery attempts.
+- Average API latency.
+- Maximum API latency.
+- Browser initialization duration.
+- Active execution duration.
+- Screenshot count.
+- Compound action count.
+- Stale-action rejection count.
+
+Use null or an unavailable indicator for missing measurements.
+
+Do not fabricate progress percentages.
+
+Do not calculate task completion percentages from the maximum step budget.
+
+Use a local display timer anchored to backend timestamps where appropriate.
+
+Stop the elapsed-time counter at the authoritative completion timestamp.
+
+## 24. Streaming metrics
+
+Display server-side streaming metrics separately from client-side measurements.
+
+Server metrics:
+
+- Frames transmitted.
+- Frames dropped.
+- Average packet size.
+- Server capture-to-send latency.
+- CDP acknowledgement count.
+- Server throughput.
+
+Client metrics:
+
+- Frames received.
+- Frames decoded.
+- Frames rendered.
+- Frames dropped before rendering.
+- Average received FPS.
+- Average rendered FPS.
+- Received bytes.
+- Decode duration.
+- Render duration.
+
+Use performance.now() for local duration measurements.
+
+Do not subtract server timestamps from client timestamps and claim accurate end-to-end latency without clock synchronization.
+
+Clearly label server capture-to-send latency.
+
+Update displayed metrics at bounded intervals rather than every frame.
+
+## 25. Final task result
+
+When a terminal task event is received:
+
+1. Update the authoritative task state.
+2. Retrieve the final result through REST.
+3. Retrieve final execution metrics.
+4. Retrieve final screenshot or evidence references.
+5. Display the final outcome.
+
+Distinguish:
+
+- Completed and visually verified.
+- Failed.
+- Cancelled.
+- Verification inconclusive.
+- Verification budget exhausted.
+- Human assistance required, if applicable.
+
+Use the actual backend status and result schema.
+
+Do not report successful task completion merely because browser actions were dispatched.
+
+Display verification failure reasons even when website interactions appeared successful.
+
+## 26. Error handling
+
+Implement meaningful frontend errors for:
+
+- Backend unavailable.
+- Invalid application token.
+- Browser startup failure.
+- Unsupported target URL.
+- Task already running.
+- Invalid task configuration.
+- WebSocket authentication failure.
+- Expired streaming ticket.
+- Unexpected WebSocket disconnection.
+- Invalid frame packet.
+- Unsupported protocol version.
+- Task execution failure.
+- Verification failure.
+
+Avoid exposing stack traces or sensitive backend internals.
+
+Provide appropriate retry options.
+
+Do not retry non-idempotent task creation automatically when the original request outcome is uncertain.
+
+## 27. Resource cleanup
+
+When switching tasks, navigating away or destroying components:
+
+- Close event WebSocket connections.
+- Close frame WebSocket connections.
+- Cancel pending reconnection timers.
+- Cancel heartbeat timers.
+- Unsubscribe RxJS subscriptions.
+- Cancel pending animation-frame callbacks.
+- Release ImageBitmap resources.
+- Revoke object URLs.
+- Clear pending image buffers.
+- Clear task-specific event state.
+
+Use Angular lifecycle utilities such as DestroyRef and takeUntilDestroyed where appropriate.
+
+Ensure an old WebSocket callback cannot update a newly selected task.
+
+Use a connection-generation identifier or equivalent mechanism.
+
+Closing the frontend must not automatically cancel a running backend task.
+
+## 28. Security
+
+Preserve existing backend security restrictions.
+
+Requirements:
+
+- Never expose the LLM API key.
+- Never expose raw CDP endpoints.
+- Never persist stream tickets.
+- Never log authentication tokens.
+- Never render backend event messages as unsanitized HTML.
+- Do not use bypassSecurityTrustHtml for execution logs.
+- Do not execute JavaScript received from the backend.
+- Do not transmit arbitrary browser commands.
+- Do not introduce unrestricted cross-origin access.
+- Do not upload browser screenshots to third-party frontend services.
+
+Keep the application local-first.
+
+Do not disable backend authentication to simplify frontend development.
+
+## 29. Testing
+
+Implement frontend unit tests for:
+
+- Task form validation.
+- REST request serialization.
+- Authentication interceptor.
+- Application state transitions.
+- Event message parsing.
+- Event sequence handling.
+- Duplicate event rejection.
+- Event replay and resynchronization.
+- WebSocket reconnection.
+- Single-use ticket renewal.
+- Binary packet decoding.
+- Malformed packet rejection.
+- Frame task-identifier validation.
+- Latest-frame replacement.
+- Out-of-order image decoding.
+- Browser-preview resource cleanup.
+- Task-control state handling.
+- Metrics calculations.
+- Terminal task result handling.
+
+Use Angular-compatible testing tools.
+
+Do not introduce Selenium, Playwright, Puppeteer or WebDriver for testing this implementation.
+
+Use existing direct CDP infrastructure for real browser integration where practical.
+
+## 30. End-to-end integration
+
+Start the existing FastAPI backend.
+
+Start the Angular development server.
+
+Use the existing authorized local test website.
+
+Verify the complete workflow:
+
+1. Open the Angular dashboard.
+2. Enter the application API token.
+3. Confirm backend connectivity.
+4. Configure a local task.
+5. Submit the task through the Angular interface.
+6. Receive the task identifier.
+7. Establish both WebSocket connections.
+8. Display actual browser frames.
+9. Display actual agent execution events.
+10. Observe browser changes during model inference.
+11. Display execution metrics.
+12. Receive the terminal task state.
+13. Retrieve and display the final result.
+14. Confirm website outcomes independently.
+
+Perform deterministic integration using the mock provider and real Edge.
+
+Perform a separate bounded real-provider integration using the existing configured vision API.
+
+Report the actual outcome of each integration test.
+
+Do not report mock execution as real-provider execution.
+
+## 31. Development startup
+
+Provide Windows-compatible startup instructions.
+
+Backend:
+
+```powershell
+Set-Location backend
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Frontend:
+
+```powershell
+Set-Location frontend
+npm install
+npm start
+```
+
+Configure the frontend development server to use the authorized local origin.
+
+Expected frontend URL:
+
+```text
+http://localhost:4200
+```
+
+Adapt commands to the actual project configuration.
+
+Document any required Node.js or npm versions.
+
+Do not overwrite the existing backend `.env`.
+
+## 32. Documentation
+
+Update frontend documentation with:
+
+- Project architecture.
+- Angular and Node.js versions.
+- Installation instructions.
+- Backend configuration.
+- Application-token authentication.
+- REST API integration.
+- Event WebSocket protocol.
+- Binary frame decoding.
+- Reconnection behavior.
+- Rendering architecture.
+- Testing commands.
+- Known limitations.
+
+Document any backend changes required for frontend compatibility.
+
+Keep such changes minimal and preserve existing tests.
+
+## 33. Acceptance criteria
+
+Milestone 7.3 is complete when:
+
+- Angular application starts successfully.
+- Production build succeeds.
+- Backend authentication works.
+- Backend connection status is visible.
+- Tasks can be created from the Angular dashboard.
+- Actual browser frames appear in the browser-preview component.
+- Structured execution events appear in real time.
+- Browser rendering continues independently of LLM inference.
+- WebSocket reconnection works.
+- Task state is restored after reconnection.
+- Basic task controls integrate with supported backend APIs.
+- Actual task and streaming metrics are displayed.
+- Final task results are displayed accurately.
+- Unsupported human assistance approval is clearly indicated.
+- Frame rendering and connection resources are cleaned up.
+- Frontend unit tests pass.
+- Existing backend regression tests remain functional.
+- Real Edge integration is verified.
+- A real-provider frontend integration is attempted and its actual outcome is reported.
+
+Implement actual working code.
+
+Do not use hardcoded execution logs, simulated screenshots, fake browser animations or fabricated metrics as substitutes for backend integration.
+
+Do not implement database persistence, unrestricted manual browser control, external website authorization changes, WebRTC or advanced human assistance resumption.
+
+At the end, report:
+
+- Implemented Angular components and services.
+- Angular and Node.js versions.
+- REST integration results.
+- WebSocket integration results.
+- Binary frame decoding results.
+- Frontend unit test results.
+- Backend regression results.
+- Real Edge integration results.
+- Real-provider integration results.
+- Measured client rendering FPS.
+- Frame decoding and rendering performance.
+- Resource cleanup results.
+- Remaining technical limitations.
