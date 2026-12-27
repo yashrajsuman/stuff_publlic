@@ -1,0 +1,988 @@
+# Milestone 3: Continuous Browser Observation Using CDP Screencast
+
+Extend the existing Milestone 1 and Milestone 2 implementation to support continuous browser observation, asynchronous frame capture, latest-frame buffering, image processing and visual change detection.
+
+Inspect the existing repository before implementation.
+
+Reuse the existing browser session manager, persistent CDP client, screenshot service, coordinate mapper and action executor.
+
+Do not unnecessarily rewrite existing working components.
+
+## 1. Technical constraints
+
+Use:
+
+- Python
+- AsyncIO
+- Existing WebSockets-based CDP client
+- Chrome DevTools Protocol
+- OpenCV
+- NumPy
+- Pillow
+- Pydantic
+
+Maintain compatibility with the currently verified Microsoft Edge and Python 3.14 environment.
+
+Verify that newly introduced dependencies support the installed Python version.
+
+Do not use:
+
+- Selenium
+- Playwright
+- Puppeteer
+- WebDriver
+- PyAutoGUI
+- Desktop screen recording libraries
+- Browser extensions
+- DOM-based element identification
+- Additional LLMs
+
+Do not implement LLM integration, autonomous decision-making or Angular frontend functionality in this milestone.
+
+## 2. Continuous observation architecture
+
+Implement the following architecture:
+
+```text
+Microsoft Edge / Chrome
+        |
+CDP Page.startScreencast
+        |
+Persistent CDP WebSocket
+        |
+Screencast Event Receiver
+        |
+Frame Decoder
+        |
+Latest Raw Frame Buffer
+        |
+Asynchronous Frame Processor
+        |
+Visual Change Detection
+        |
+Latest Processed Frame Buffer
+        |
+Observation Service
+```
+
+Browser frame capture must operate independently of browser action execution.
+
+The existing action executor must continue functioning while screencast events are being received.
+
+Do not establish a separate CDP connection for every captured frame.
+
+## 3. CDP screencast implementation
+
+Create `browser/frame_capture.py`.
+
+Use the existing persistent CDP client to enable the Page domain and start screencasting.
+
+Example CDP command:
+
+```json
+{
+  "method": "Page.startScreencast",
+  "params": {
+    "format": "jpeg",
+    "quality": 80,
+    "maxWidth": 1280,
+    "maxHeight": 720,
+    "everyNthFrame": 1
+  }
+}
+```
+
+Subscribe to:
+
+```text
+Page.screencastFrame
+```
+
+Example event structure:
+
+```json
+{
+  "method": "Page.screencastFrame",
+  "params": {
+    "data": "BASE64_ENCODED_IMAGE",
+    "metadata": {
+      "offsetTop": 0,
+      "pageScaleFactor": 1,
+      "deviceWidth": 1280,
+      "deviceHeight": 720,
+      "scrollOffsetX": 0,
+      "scrollOffsetY": 0,
+      "timestamp": 1234567890
+    },
+    "sessionId": 1
+  }
+}
+```
+
+Treat the example metadata values as illustrative.
+
+Do not assume all metadata fields are always present or that device dimensions directly equal CSS viewport dimensions.
+
+Acknowledge every received frame using:
+
+```json
+{
+  "method": "Page.screencastFrameAck",
+  "params": {
+    "sessionId": 1
+  }
+}
+```
+
+Use the actual session ID received with each frame.
+
+Frame acknowledgement must occur promptly, independently of image processing.
+
+Do not delay acknowledgement until OpenCV processing or downstream frame consumption finishes.
+
+Avoid deadlocks caused by awaiting a CDP command response inside the sole WebSocket receiver.
+
+Ensure acknowledgements are dispatched through a safe asynchronous mechanism.
+
+Implement:
+
+- Screencast initialization.
+- Event subscription before screencast startup.
+- Frame acknowledgement.
+- Base64 image decoding.
+- Frame metadata extraction.
+- Frame sequence numbering.
+- Screencast state tracking.
+- Error handling.
+- Graceful screencast shutdown.
+- Event subscription cleanup.
+
+Stop screencasting using:
+
+```json
+{
+  "method": "Page.stopScreencast",
+  "params": {}
+}
+```
+
+Also monitor:
+
+```text
+Page.screencastVisibilityChanged
+```
+
+Handle browser visibility changes without assuming screencasting continues at a constant rate.
+
+## 4. Browser frame data model
+
+Create `models/frames.py`.
+
+Implement typed models for raw and processed browser frames.
+
+Example raw frame:
+
+```python
+class BrowserFrame:
+    frame_id: int
+    session_id: int | None
+    target_id: str
+    capture_timestamp: float | None
+    received_at: float
+    image_bytes: bytes
+    image_format: str
+    image_width: int
+    image_height: int
+    viewport_width: float | None
+    viewport_height: float | None
+    page_url: str
+    navigation_generation: int
+    metadata: dict
+```
+
+Example processed frame:
+
+```python
+class ProcessedFrame:
+    frame_id: int
+    original_width: int
+    original_height: int
+    processed_width: int
+    processed_height: int
+    image_bytes: bytes
+    image_format: str
+    image_hash: str
+    change_score: float | None
+    is_duplicate: bool
+    is_meaningful_change: bool
+    processing_duration_ms: float
+    coordinate_transform: CoordinateTransform | None
+```
+
+Reuse existing coordinate transformation models wherever possible.
+
+Maintain a clear distinction between:
+
+- Browser-provided capture timestamps.
+- Local frame reception timestamps.
+- Local processing timestamps.
+- Monotonic timestamps used for duration measurements.
+
+Do not subtract timestamps originating from incompatible clock domains.
+
+## 5. Latest-frame buffering
+
+Create `browser/frame_buffer.py`.
+
+Implement a bounded asynchronous latest-frame buffer.
+
+The browser may produce frames faster than downstream consumers can process them.
+
+Do not allow outdated frames to accumulate in an unlimited queue.
+
+Example:
+
+```text
+Received frames:
+
+F1 → F2 → F3 → F4 → F5
+
+Consumer currently processing F1.
+
+Latest-frame buffer contains F5.
+
+After completing F1, the consumer processes F5.
+```
+
+Intermediate frames may be intentionally dropped from the processing pipeline.
+
+However, every received screencast frame must still be acknowledged.
+
+Implement an interface similar to:
+
+```python
+class LatestFrameBuffer:
+
+    async def update(self, frame):
+        ...
+
+    async def get_latest(self):
+        ...
+
+    async def wait_for_newer(
+        self,
+        frame_id: int,
+        timeout: float
+    ):
+        ...
+
+    async def clear(self):
+        ...
+
+    async def close(self):
+        ...
+```
+
+Use AsyncIO locks, conditions or events where appropriate.
+
+Support:
+
+- Atomic frame replacement.
+- Multiple independent consumers.
+- Frame freshness checks.
+- Waiting for a newer frame.
+- Configurable waiting timeout.
+- Buffer shutdown.
+- Cancellation.
+- Dropped-frame accounting.
+
+Avoid busy-waiting loops.
+
+Maintain separate raw and processed latest-frame buffers.
+
+Ensure a slow processing operation cannot overwrite a newer published processed frame with an older result.
+
+## 6. Asynchronous frame processing
+
+Create `vision/image_processor.py`.
+
+Use OpenCV, NumPy and Pillow for image processing.
+
+Implement:
+
+- Image decoding.
+- Image dimension extraction.
+- JPEG and PNG support.
+- Image resizing.
+- Aspect-ratio preservation.
+- Image compression.
+- Grayscale conversion.
+- Image hashing.
+- Image validation.
+- Configurable maximum image dimensions.
+
+Example:
+
+```python
+image_array = np.frombuffer(
+    image_bytes,
+    dtype=np.uint8
+)
+
+image = cv2.imdecode(
+    image_array,
+    cv2.IMREAD_COLOR
+)
+```
+
+Handle invalid or corrupted image data explicitly.
+
+Preserve the original browser frame.
+
+Do not modify the original screenshot in place.
+
+Create processed copies for comparison and future LLM transmission.
+
+Use `asyncio.to_thread()` or a bounded worker executor for CPU-intensive image processing where appropriate.
+
+Do not perform expensive OpenCV operations directly inside the CDP WebSocket receiver.
+
+Prevent unbounded background processing tasks.
+
+## 7. Image resizing and compression
+
+Implement configurable screenshot processing settings.
+
+Example:
+
+```env
+FRAME_MAX_WIDTH=1280
+FRAME_MAX_HEIGHT=720
+FRAME_JPEG_QUALITY=85
+FRAME_OUTPUT_FORMAT=jpeg
+```
+
+Resize images proportionally.
+
+For example:
+
+```text
+Original image: 1920 × 1080
+Processed image: 1280 × 720
+```
+
+Do not stretch images.
+
+Do not crop screenshots in V1.
+
+Do not add borders or padding unless coordinate transformations explicitly support them.
+
+Avoid unnecessary upscaling.
+
+Maintain the exact relationship between:
+
+- Original screencast image dimensions.
+- Processed image dimensions.
+- CSS viewport dimensions.
+- Coordinate transformation.
+
+Reuse the existing Milestone 2 coordinate mapper.
+
+If screencast metadata cannot be mapped reliably to the browser viewport, mark the frame as unsuitable for coordinate-based actions and use the existing screenshot service to obtain a reliably mapped observation.
+
+Do not assume that screencast images and screenshots always have identical coordinate systems.
+
+## 8. Duplicate-frame detection
+
+Create `vision/frame_comparator.py`.
+
+Implement duplicate-frame detection using multiple comparison techniques.
+
+### Exact image hashing
+
+Use SHA-256 or equivalent to identify identical image bytes.
+
+Do not rely exclusively on encoded-byte hashes because visually identical JPEG images may have different encoded representations.
+
+### Decoded pixel comparison
+
+Compare decoded pixel arrays where dimensions are compatible.
+
+### Mean absolute difference
+
+Convert both images to grayscale and calculate:
+
+```python
+difference = cv2.absdiff(
+    previous_gray,
+    current_gray
+)
+
+score = float(np.mean(difference)) / 255.0
+```
+
+The normalized score should range from 0 to 1.
+
+### Perceptual hashing
+
+Implement a lightweight perceptual hash such as average hash, difference hash or DCT-based perceptual hash.
+
+Calculate Hamming distance between compatible image hashes.
+
+Use perceptual hashing as a supplementary signal, not as the sole basis for detecting meaningful changes.
+
+Handle dimension mismatches explicitly.
+
+## 9. Meaningful visual change detection
+
+Implement a configurable visual change detector.
+
+The detector should distinguish between:
+
+- Identical frames.
+- Minor visual changes.
+- Significant visual changes.
+- Incompatible frames.
+- Navigation or viewport changes.
+
+Example result model:
+
+```python
+class FrameComparisonResult:
+    previous_frame_id: int
+    current_frame_id: int
+    mean_absolute_difference: float
+    changed_pixel_ratio: float
+    perceptual_hash_distance: int | None
+    is_duplicate: bool
+    is_meaningful_change: bool
+    reason: str
+```
+
+Calculate changed-pixel ratio using a configurable pixel difference threshold.
+
+Support both global and region-specific comparisons.
+
+Example configuration:
+
+```env
+FRAME_DUPLICATE_THRESHOLD=0.002
+FRAME_MEANINGFUL_CHANGE_THRESHOLD=0.015
+FRAME_PIXEL_DIFFERENCE_THRESHOLD=20
+FRAME_CHANGED_PIXEL_RATIO_THRESHOLD=0.01
+```
+
+Treat these values as initial experimental defaults, not universally reliable thresholds.
+
+Calibrate them using the local test website.
+
+Do not classify all small visual changes as irrelevant.
+
+A small validation error, checkbox state change or notification may be important despite affecting only a small portion of the screenshot.
+
+Support region-specific comparison using bounding boxes.
+
+Do not discard raw frames solely because a global comparison threshold is not exceeded.
+
+## 10. Visual stability detection
+
+Create `vision/stability_detector.py`.
+
+Implement a visual stability detector that determines whether the browser has reached a reasonably stable visual state.
+
+Example:
+
+```text
+Frame 1: Loading indicator visible
+Frame 2: Loading indicator changed
+Frame 3: Page content appears
+Frame 4: Page content unchanged
+Frame 5: Page content unchanged
+
+Result: Visually stable
+```
+
+Support configurable settings:
+
+```env
+FRAME_STABILITY_WINDOW_MS=300
+FRAME_STABILITY_TIMEOUT_MS=3000
+FRAME_STABILITY_THRESHOLD=0.003
+```
+
+Implement:
+
+- Stability tracking across observations.
+- Stability duration measurement.
+- Significant-change reset.
+- Bounded maximum waiting time.
+- Cancellation.
+- Navigation-aware stability reset.
+
+Do not require a fixed number of incoming screencast frames to declare stability.
+
+CDP may stop producing frames when the page is visually unchanged.
+
+When necessary, use `Page.captureScreenshot` to confirm stability after a period without new screencast events.
+
+Handle continuously animated websites without waiting indefinitely.
+
+Return the latest usable frame with an explicit timeout or unstable status when stability cannot be established.
+
+Visual stability does not imply that all network requests or application operations have completed.
+
+## 11. Observation service
+
+Create `browser/observation_service.py`.
+
+Provide a unified interface for consuming browser observations.
+
+Example:
+
+```python
+class BrowserObservationService:
+
+    async def start(self):
+        ...
+
+    async def get_latest_frame(self):
+        ...
+
+    async def wait_for_new_frame(
+        self,
+        after_frame_id: int,
+        timeout: float
+    ):
+        ...
+
+    async def wait_for_visual_change(
+        self,
+        baseline_frame,
+        timeout: float
+    ):
+        ...
+
+    async def wait_for_stable_frame(
+        self,
+        timeout: float
+    ):
+        ...
+
+    async def capture_fresh_observation(self):
+        ...
+
+    async def stop(self):
+        ...
+```
+
+The future LLM integration will consume observations through this service.
+
+Do not introduce LLM-specific dependencies into the observation layer.
+
+Support:
+
+- Latest available raw frame.
+- Latest processed frame.
+- Fresh screenshot on demand.
+- Waiting for a newer observation.
+- Waiting for meaningful visual changes.
+- Waiting for visual stability.
+- Observation timeouts.
+- Frame freshness validation.
+
+Ensure every observation identifies its source:
+
+```text
+screencast
+screenshot_fallback
+manual_capture
+```
+
+## 12. Screenshot fallback mechanism
+
+CDP screencasting is experimental and may behave differently across browser versions.
+
+Reuse the existing `Page.captureScreenshot` implementation as a fallback.
+
+Activate fallback when:
+
+- Screencast startup fails.
+- Screencast is unsupported.
+- No initial frame is received within the configured timeout.
+- Frame data is invalid.
+- The current observation is too old for an action.
+- Coordinate mapping cannot be established reliably.
+- An explicit fresh observation is required.
+
+Do not assume that a lack of screencast frames automatically means the screencast has failed. The page may simply be unchanged.
+
+Implement configurable screenshot polling when screencasting is unavailable.
+
+Example:
+
+```env
+SCREENCAST_ENABLED=true
+SCREENCAST_INITIAL_FRAME_TIMEOUT=5
+SCREENSHOT_FALLBACK_INTERVAL_MS=500
+```
+
+Do not run unnecessary continuous screenshot polling while screencasting is healthy.
+
+Prevent overlapping fallback screenshot requests.
+
+Expose the current capture mode through service metadata.
+
+## 13. Integration with existing browser action executor
+
+Integrate the observation service with the Milestone 2 action executor without introducing AI decision-making.
+
+Support the following execution sequence:
+
+```text
+Retrieve latest observation
+        |
+Execute coordinate-based action
+        |
+Continue receiving browser frames
+        |
+Observe post-action visual state
+        |
+Wait for change or bounded stability
+        |
+Return updated observation
+```
+
+Example:
+
+```python
+before = await observer.get_latest_frame()
+
+result = await executor.execute(
+    action,
+    screenshot=before_screenshot
+)
+
+after = await observer.wait_for_visual_change(
+    baseline_frame=before,
+    timeout=3.0
+)
+```
+
+Adapt the example to the existing action executor and screenshot models.
+
+Ensure the post-action observation is newer than the pre-action observation.
+
+Where necessary, capture a fresh screenshot after the action completes.
+
+An unchanged screen must not automatically be treated as action failure.
+
+Some actions may succeed without producing a visible change.
+
+Do not implement the complete stale-action prevention engine yet. That belongs to a later milestone.
+
+Preserve existing viewport and document-scroll validation.
+
+## 14. Navigation and browser lifecycle handling
+
+Monitor existing CDP events:
+
+```text
+Page.frameNavigated
+Page.loadEventFired
+Page.domContentEventFired
+Page.lifecycleEvent
+Page.screencastVisibilityChanged
+Inspector.detached
+```
+
+Track main-frame navigation and target identity.
+
+Increment a navigation generation identifier when the main document changes.
+
+Prevent frames from a previous navigation or browser target from being incorrectly published as current observations.
+
+Reset relevant frame-comparison and stability baselines after navigation.
+
+Handle:
+
+- Browser navigation.
+- Page reload.
+- Viewport resizing.
+- Browser visibility changes.
+- Unexpected browser termination.
+- CDP disconnection.
+- Screencast interruption.
+- Observation service shutdown.
+
+Do not silently switch to an unrelated browser target.
+
+## 15. Transient visual event recording
+
+Implement an optional bounded recent-frame history.
+
+This is separate from the latest-frame buffer.
+
+Its purpose is to retain short-lived visual changes such as:
+
+- Success notifications.
+- Error notifications.
+- Loading indicators.
+- Temporary popups.
+- Validation messages.
+
+Example:
+
+```env
+FRAME_HISTORY_ENABLED=true
+FRAME_HISTORY_MAX_FRAMES=30
+FRAME_HISTORY_MAX_AGE_SECONDS=5
+FRAME_HISTORY_MAX_MEMORY_MB=32
+```
+
+Use a bounded deque or equivalent structure.
+
+Enforce frame-count, age and memory limits.
+
+Allow retrieval of recent frames by timestamp or frame ID.
+
+Do not send these frames to an LLM yet.
+
+Do not automatically persist every captured frame to disk.
+
+Document that screencasting cannot guarantee capture of every short-lived visual event.
+
+## 16. Performance metrics
+
+Implement an observation metrics module.
+
+Track:
+
+- Total screencast frames received.
+- Total frames acknowledged.
+- Total frames decoded.
+- Total frames processed.
+- Total duplicate frames.
+- Total meaningful visual changes.
+- Total dropped frames.
+- Total invalid frames.
+- Total fallback screenshots.
+- Average frame processing duration.
+- Latest frame processing duration.
+- Frame acknowledgement latency.
+- Frame reception rate.
+- Frame processing rate.
+- Latest frame age.
+- Frame history memory usage.
+
+Calculate actual received and processed frame rates using monotonic timers.
+
+Do not report a configured frame rate as an actual measured frame rate.
+
+Distinguish intentional frame dropping from decoding failures.
+
+Do not fabricate performance measurements.
+
+## 17. Configuration
+
+Extend the existing environment configuration:
+
+```env
+SCREENCAST_ENABLED=true
+SCREENCAST_FORMAT=jpeg
+SCREENCAST_QUALITY=80
+SCREENCAST_MAX_WIDTH=1280
+SCREENCAST_MAX_HEIGHT=720
+SCREENCAST_EVERY_NTH_FRAME=1
+SCREENCAST_INITIAL_FRAME_TIMEOUT=5
+
+FRAME_MAX_WIDTH=1280
+FRAME_MAX_HEIGHT=720
+FRAME_JPEG_QUALITY=85
+
+FRAME_DUPLICATE_THRESHOLD=0.002
+FRAME_MEANINGFUL_CHANGE_THRESHOLD=0.015
+FRAME_PIXEL_DIFFERENCE_THRESHOLD=20
+FRAME_CHANGED_PIXEL_RATIO_THRESHOLD=0.01
+
+FRAME_STABILITY_WINDOW_MS=300
+FRAME_STABILITY_TIMEOUT_MS=3000
+FRAME_STABILITY_THRESHOLD=0.003
+
+SCREENSHOT_FALLBACK_INTERVAL_MS=500
+
+FRAME_HISTORY_ENABLED=true
+FRAME_HISTORY_MAX_FRAMES=30
+FRAME_HISTORY_MAX_AGE_SECONDS=5
+FRAME_HISTORY_MAX_MEMORY_MB=32
+```
+
+Validate all configuration values.
+
+Avoid hardcoding thresholds inside implementation modules.
+
+## 18. Project structure
+
+Extend the existing repository:
+
+```text
+backend/
+    app/
+        browser/
+            frame_capture.py
+            frame_buffer.py
+            observation_service.py
+
+        vision/
+            __init__.py
+            image_processor.py
+            frame_comparator.py
+            stability_detector.py
+
+        models/
+            frames.py
+            frame_comparison.py
+            observation.py
+
+        services/
+            observation_metrics.py
+
+    tests/
+        test_frame_capture.py
+        test_frame_buffer.py
+        test_image_processor.py
+        test_frame_comparator.py
+        test_stability_detector.py
+        test_observation_service.py
+        test_screencast_integration.py
+
+    demo_observation.py
+```
+
+Adapt the structure to the existing repository.
+
+Reuse existing configuration, CDP, screenshot and coordinate mapping components.
+
+## 19. Local test website enhancements
+
+Extend the existing Milestone 2 test website with controlled visual scenarios.
+
+Include:
+
+- Static page content.
+- Button that changes background color.
+- Button that updates visible text.
+- Delayed content loading.
+- Temporary success notification.
+- Temporary error notification.
+- Continuously animated element.
+- Small checkbox state changes.
+- Scrollable content.
+- Modal popup.
+- Navigation between local pages.
+
+Use these scenarios to test visual change detection, stability detection and recent-frame history.
+
+JavaScript may be used inside the test website to implement its normal behavior.
+
+Do not inject JavaScript into target websites to generate browser observations.
+
+## 20. Demonstration script
+
+Create `demo_observation.py`.
+
+Implement the following sequence:
+
+1. Launch an isolated Microsoft Edge browser.
+2. Establish the existing CDP connection.
+3. Navigate to the local test website.
+4. Start continuous screencasting.
+5. Receive and acknowledge browser frames.
+6. Decode and process received images.
+7. Retrieve the latest processed frame.
+8. Execute a coordinate-based button click using the existing action executor.
+9. Detect the resulting visual change.
+10. Wait for visual stability.
+11. Trigger a temporary notification.
+12. Retrieve recent frames containing the notification if captured.
+13. Test a continuously animated element.
+14. Verify stability waiting terminates within the configured timeout.
+15. Test scrolling and subsequent coordinate mapping.
+16. Save selected before-and-after screenshots.
+17. Print actual observation performance metrics.
+18. Stop screencasting.
+19. Close the browser and clean up resources.
+
+Do not save every frame.
+
+## 21. Testing requirements
+
+Implement unit tests covering:
+
+- Screencast event parsing.
+- Correct frame acknowledgement.
+- Invalid base64 handling.
+- Corrupted image handling.
+- Latest-frame replacement.
+- Multiple frame consumers.
+- Bounded frame history.
+- Frame waiting and timeout behavior.
+- Image resizing.
+- Aspect-ratio preservation.
+- Coordinate transformation compatibility.
+- Duplicate-frame detection.
+- Meaningful visual change detection.
+- Region-specific comparison.
+- Visual stability detection.
+- Screenshot fallback.
+- Navigation generation handling.
+- Cancellation and resource cleanup.
+
+Implement real Edge integration tests covering:
+
+- Actual screencast startup.
+- Real screencast frame reception.
+- Frame acknowledgement.
+- Continuous observation during browser actions.
+- Visual change detection after clicking.
+- Visual changes after scrolling.
+- Temporary notification capture under controlled conditions.
+- Static page observation.
+- Continuously animated page observation.
+- Screenshot fallback.
+- Coordinate mapping from processed frames.
+- Screencast shutdown.
+- Unexpected browser termination.
+
+Verify that all existing 45 tests remain passing, or document any necessary test changes.
+
+Do not substitute mocked screencast events for real browser integration verification.
+
+## 22. Acceptance criteria
+
+Milestone 3 is complete when:
+
+- Real browser frames are received continuously through CDP screencasting when visual updates occur.
+- Every received screencast frame is acknowledged.
+- Frame capture continues while browser actions execute.
+- The latest-frame buffer remains bounded.
+- Image processing does not block the CDP receiver.
+- Duplicate frames are identified.
+- Meaningful visual changes are detected.
+- Region-specific visual comparison works.
+- Visual stability detection works with bounded timeouts.
+- Recent-frame history remains within configured memory limits.
+- Screenshot fallback works.
+- Processed screenshot coordinate mapping is verified.
+- Actual performance metrics are available.
+- Existing Milestone 1 and Milestone 2 functionality remains working.
+- Real browser integration tests pass.
+
+Implement the actual working code.
+
+Do not leave core functionality as placeholders.
+
+Run all available tests and fix implementation errors.
+
+Do not implement LLM integration, autonomous execution or frontend functionality yet.
+
+Report actual screencast execution results, measured performance, test results and any remaining technical limitations.
