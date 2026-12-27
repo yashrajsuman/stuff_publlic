@@ -1,0 +1,548 @@
+# Milestone 6.2: Persistent Browser Runtime and Hybrid Execution-State Validation
+
+Continue the existing Milestones 1–6.1 implementation.
+
+Do not rewrite existing working components.
+
+Do not implement the frontend yet.
+
+## 1. Existing measured results
+
+The latest instrumented real-provider execution reported:
+
+- Total duration: 89.15 seconds.
+- Browser initialization: 15.12 seconds.
+- Active execution: 49.12 seconds.
+- Resource cleanup: 23.52 seconds.
+- 11 HTTP requests: 37.19 seconds.
+- Temporary profile cleanup: 21.85 seconds.
+- 31 screenshot captures: 3.85 seconds.
+- Four stability waits: 3.61 seconds.
+
+These measurements are nested and must not be added together.
+
+Screenshot-only focus validation remains unreliable.
+
+Compound actions remain disabled by default.
+
+The benchmark runner currently covers only one local workflow.
+
+The standard regression suite passed 77 tests with seven opt-in integrations skipped. The Edge-enabled run passed 82 tests and encountered one intermittent Windows process-termination timeout, which passed on rerun.
+
+## 2. Updated architectural constraints
+
+Continue using:
+
+- Python 3.14.
+- AsyncIO.
+- HTTPX.
+- Pydantic.
+- OpenCV.
+- NumPy.
+- Pillow.
+- Direct CDP communication.
+- Microsoft Edge.
+- Existing Terra Responses-style API adapter.
+
+Do not use Selenium, Playwright, Puppeteer, WebDriver or PyAutoGUI.
+
+The LLM must continue identifying browser elements exclusively through screenshots.
+
+Do not provide DOM trees, HTML source, XPath selectors, CSS selectors or accessibility trees to the LLM.
+
+However, narrowly scoped browser-state inspection is now permitted inside the execution engine for:
+
+- Focus verification.
+- Input editability verification.
+- Browser target validation.
+- Navigation monitoring.
+- Viewport validation.
+- Execution-state validation.
+
+Browser-state inspection must not replace visual element identification.
+
+## 3. Persistent browser runtime
+
+Create or extend:
+
+```text
+app/browser/
+    browser_runtime.py
+    browser_context_manager.py
+    browser_health_monitor.py
+```
+
+Separate the browser process lifecycle from the individual task lifecycle.
+
+Implement a persistent browser runtime responsible for:
+
+- Launching Microsoft Edge once.
+- Creating an isolated temporary browser profile.
+- Discovering the local debugging endpoint.
+- Establishing a persistent browser-level CDP WebSocket.
+- Maintaining browser health.
+- Creating isolated browser contexts.
+- Managing page targets.
+- Detecting unexpected browser termination.
+- Graceful runtime shutdown.
+
+Reuse the existing browser session manager where appropriate.
+
+Do not launch a new browser process for every ordinary task when a healthy runtime is available.
+
+## 4. Browser context isolation
+
+Investigate and implement the supported CDP browser context commands:
+
+```text
+Target.createBrowserContext
+Target.createTarget
+Target.attachToTarget
+Target.closeTarget
+Target.disposeBrowserContext
+```
+
+Verify actual command compatibility with the installed Microsoft Edge version.
+
+For each task:
+
+1. Obtain the existing healthy browser runtime.
+2. Create a fresh isolated browser context.
+3. Create a page target within that context.
+4. Attach a CDP session to the target.
+5. Start task-specific observation.
+6. Execute the autonomous task.
+7. Stop task-specific observation.
+8. Close the task target.
+9. Dispose the task context.
+10. Keep the browser runtime available.
+
+Verify that cookies, local storage, session storage and authentication state do not leak between isolated tasks.
+
+Do not reuse authenticated browser contexts across unrelated tasks.
+
+If browser context creation is unsupported in the installed environment, preserve the existing isolated process approach as a fallback.
+
+## 5. Persistent CDP connection
+
+Extend the existing CDP client to support browser-level and target-level command routing over the persistent connection.
+
+Support flattened CDP sessions where compatible.
+
+Maintain:
+
+- Unique command identifiers.
+- Session-specific event routing.
+- Pending command futures.
+- Command timeouts.
+- Target attachment tracking.
+- Target detachment handling.
+- Connection failure recovery.
+
+Ensure events from one browser context cannot accidentally affect another task.
+
+Preserve one active autonomous task at a time for V1.
+
+## 6. Browser lifecycle management
+
+Implement runtime states:
+
+```text
+STOPPED
+STARTING
+READY
+BUSY
+UNHEALTHY
+STOPPING
+FAILED
+```
+
+Provide methods similar to:
+
+```python
+class BrowserRuntime:
+
+    async def start(self):
+        ...
+
+    async def create_task_context(self, task_id):
+        ...
+
+    async def dispose_task_context(self, task_id):
+        ...
+
+    async def check_health(self):
+        ...
+
+    async def restart(self):
+        ...
+
+    async def shutdown(self):
+        ...
+```
+
+Implement bounded startup and shutdown timeouts.
+
+Do not terminate unrelated Microsoft Edge processes.
+
+Only manage processes created and owned by the application.
+
+## 7. Browser health monitoring
+
+Implement periodic runtime health checks.
+
+Detect:
+
+- Browser process termination.
+- CDP connection loss.
+- Unresponsive browser.
+- Unexpected target closure.
+- Context disposal failures.
+- Excessive resource consumption where observable.
+
+If the runtime becomes unhealthy:
+
+- Prevent new task execution.
+- Cancel or fail affected tasks safely.
+- Clean up owned resources.
+- Restart the runtime within bounded recovery limits.
+
+Do not automatically replay previously executed website actions after a browser crash.
+
+## 8. Temporary profile cleanup optimization
+
+Investigate the measured 21.85-second profile cleanup duration.
+
+Identify:
+
+- Windows file locks.
+- Browser subprocesses.
+- Repeated deletion retries.
+- Fixed waiting intervals.
+- Process termination timeouts.
+- Remaining background processes.
+
+Implement bounded asynchronous cleanup.
+
+Use an application-owned temporary profile directory.
+
+Where immediate deletion is blocked, allow deferred cleanup through a managed cleanup queue.
+
+Requirements:
+
+- Never reuse a profile pending deletion.
+- Never delete profiles outside application-owned directories.
+- Do not leave uncontrolled background cleanup tasks.
+- Track pending cleanup operations.
+- Retry cleanup with bounded backoff.
+- Report persistent cleanup failures.
+- Perform appropriate cleanup during runtime shutdown.
+
+Do not disable cleanup merely to improve benchmark numbers.
+
+## 9. Limited execution-state inspection
+
+Create:
+
+```text
+app/browser/
+    interaction_state_service.py
+```
+
+Implement narrowly scoped browser-state inspection using supported CDP commands.
+
+Use fixed, application-defined inspection expressions through `Runtime.evaluate` where necessary.
+
+Do not execute JavaScript generated by the LLM.
+
+The inspection service may determine:
+
+- Whether a document has focus.
+- Whether the currently focused element is editable.
+- Whether the focused element is disabled.
+- Whether the focused element is read-only.
+- Whether the focused element is an input, textarea or content-editable element.
+- Whether the focused element is a password field.
+- The focused element's viewport bounding rectangle.
+- Whether the focused element is within the expected visual target region.
+
+Do not extract:
+
+- Complete DOM trees.
+- HTML source.
+- Input values.
+- Password values.
+- Hidden application state.
+- CSS selectors.
+- XPath selectors.
+- Unnecessary page content.
+
+Return only the minimum typed execution-state information needed for action validation.
+
+Example:
+
+```python
+class InteractionState(BaseModel):
+    document_focused: bool
+    element_focused: bool
+    editable: bool
+    disabled: bool
+    readonly: bool
+    password_field: bool
+    bounds: ViewportRectangle | None
+```
+
+Handle iframe, shadow DOM and ambiguous focus situations conservatively.
+
+If the focused element cannot be verified, return an uncertain state and stop the pending typing operation.
+
+## 10. Reliable compound action execution
+
+Enable the existing compound actions using the new interaction-state service:
+
+```text
+click_and_type
+click_and_type_secret
+click_select_all_and_type
+```
+
+The LLM must still determine the target coordinates from the supplied screenshot.
+
+Execution sequence:
+
+1. Validate the original screenshot and target coordinates.
+2. Validate the current browser target and viewport.
+3. Perform the coordinate-based click through CDP.
+4. Inspect the resulting focus state.
+5. Confirm that the focused element is editable.
+6. Confirm that the focused element's bounds correspond to the visually selected target.
+7. Confirm that the element is not disabled or read-only.
+8. Validate task authorization and cancellation state.
+9. Execute the typing operation through CDP.
+10. Capture the resulting visual observation.
+
+For secret entry, additionally verify the authorized origin and expected field type.
+
+Do not automatically enter secrets into an unexpected focused element.
+
+Do not expose secret values to the model or logs.
+
+If focus validation fails, stop the compound operation and request a new visual inference.
+
+Record partial execution accurately.
+
+## 11. Safe keyboard batching
+
+Support bounded keyboard sequences within a verified interaction context.
+
+Examples:
+
+- Click input, select all, type replacement text.
+- Click input and type text.
+- Click password input and enter an authorized secret.
+
+Validate interaction state before sensitive keyboard operations.
+
+Do not assume that pressing Tab always focuses the intended next field.
+
+If keyboard navigation changes the focused element, verify the new context before continuing.
+
+Do not allow unrestricted multi-action execution.
+
+## 12. Reduce unnecessary inference requests
+
+Inspect the 11 HTTP requests from the instrumented run.
+
+Classify each request as:
+
+- Action generation.
+- Completion proposal.
+- Final verification.
+- Historical evidence verification.
+- Corrective retry.
+- Recovery.
+- Invalid or stale proposal.
+
+Identify why additional requests were required.
+
+Optimize avoidable corrective retries and redundant completion proposals.
+
+Implement the previously proposed optimized completion-verification mechanism.
+
+When an executed action is expected to satisfy the remaining objective, allow the orchestrator to proceed directly to dedicated visual verification.
+
+If verification fails, resume normal action generation.
+
+Do not remove required final verification.
+
+## 13. Screenshot acquisition optimization
+
+Investigate the 31 screenshot captures.
+
+Record the purpose of each capture.
+
+Classify captures as:
+
+- Action-generation observation.
+- Freshness validation.
+- Post-action observation.
+- Focus validation.
+- Visual checkpoint.
+- Final verification.
+- Evidence persistence.
+
+Avoid duplicate captures when the same coordinate-safe observation can be reused safely.
+
+Use the interaction-state service to avoid unnecessary screenshot-based focus checks.
+
+Preserve screenshot freshness requirements for coordinate actions.
+
+Do not reuse stale images.
+
+## 14. Configuration
+
+Add configurable settings:
+
+```env
+PERSISTENT_BROWSER_ENABLED=true
+ISOLATED_CONTEXTS_ENABLED=true
+BROWSER_HEALTH_CHECK_INTERVAL_SECONDS=10
+BROWSER_STARTUP_TIMEOUT_SECONDS=30
+BROWSER_SHUTDOWN_TIMEOUT_SECONDS=15
+DEFERRED_PROFILE_CLEANUP_ENABLED=true
+EXECUTION_STATE_INSPECTION_ENABLED=true
+COMPOUND_ACTIONS_ENABLED=true
+MAX_ACTIONS_PER_PLAN=3
+OPTIMIZED_COMPLETION_VERIFICATION_ENABLED=false
+```
+
+Validate settings and preserve backward compatibility.
+
+Keep experimental optimizations disabled until their respective integration tests pass.
+
+Allow strict screenshot-only mode by disabling execution-state inspection and dependent batching features.
+
+## 15. Benchmark scenarios
+
+Extend the existing benchmark runner to include:
+
+1. Two-button status and notification workflow.
+2. Successful login.
+3. Invalid login.
+4. Multi-field form completion.
+5. Inputs without visible focus indicators.
+6. Unexpected modal appearance.
+7. Navigation and scrolling.
+8. Repeated isolated tasks using one persistent browser runtime.
+
+Use controlled local websites and synthetic credentials.
+
+Independently verify actual website outcomes using the test server.
+
+Do not expose server assertions to the autonomous agent.
+
+## 16. Cold versus warm execution benchmarks
+
+Measure separately:
+
+### Cold execution
+
+- Browser startup.
+- Context creation.
+- Active task execution.
+- Context disposal.
+- Browser shutdown.
+- Profile cleanup.
+
+### Warm execution
+
+- Context creation.
+- Active task execution.
+- Context disposal.
+
+### Repeated task execution
+
+Execute multiple independent tasks sequentially using one persistent runtime.
+
+Compare total elapsed time against the existing process-per-task implementation.
+
+Include eventual browser shutdown and deferred cleanup costs in the full lifecycle comparison.
+
+Use equivalent verification requirements.
+
+Record actual API request counts, screenshot counts and compound action results.
+
+Do not fabricate performance improvements.
+
+## 17. Testing requirements
+
+Preserve existing regression coverage.
+
+Add tests for:
+
+- Persistent browser startup.
+- Runtime reuse.
+- Browser context creation.
+- Browser context disposal.
+- Cookie and storage isolation.
+- CDP session event routing.
+- Browser health monitoring.
+- Unexpected browser termination.
+- Deferred profile cleanup.
+- Windows file-lock handling.
+- Correct input focus verification.
+- Incorrect input focus rejection.
+- Inputs without visible focus styling.
+- Read-only input rejection.
+- Disabled input rejection.
+- Unexpected modal handling.
+- Password-field validation.
+- Compound action execution.
+- Cancellation between compound substeps.
+- Screenshot reuse safety.
+- Final outcome verification.
+
+Run real Edge integration tests.
+
+Run opt-in real-provider tests for login and multi-field form completion.
+
+Verify actual website outcomes independently.
+
+Investigate the intermittent Windows process-termination timeout.
+
+## 18. Acceptance criteria
+
+Milestone 6.2 is complete when:
+
+- A healthy browser process can be reused across multiple tasks.
+- Each task receives an isolated browser context.
+- Browser contexts do not leak authentication or storage state.
+- Browser initialization and profile cleanup are no longer required for every warm task.
+- Limited execution-state inspection reliably validates supported input interactions.
+- The LLM continues identifying elements from screenshots.
+- Supported compound actions execute successfully.
+- Unsafe or uncertain interactions are rejected.
+- At least one real-provider multi-field workflow completes successfully.
+- Required final visual verification remains functional.
+- Cold and warm execution performance is measured.
+- Existing regression tests pass.
+
+Implement actual working code.
+
+Do not leave core functionality as placeholders.
+
+Do not implement frontend functionality.
+
+Report:
+
+- Cold execution time.
+- Warm execution time.
+- Browser context creation time.
+- Browser context disposal time.
+- Actual API requests per task.
+- Screenshot captures per task.
+- Successful compound actions.
+- Rejected compound actions.
+- Independently verified website outcomes.
+- Regression test results.
+- Remaining limitations.
