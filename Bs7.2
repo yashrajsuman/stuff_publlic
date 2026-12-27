@@ -1,0 +1,1117 @@
+# Milestone 7.2: WebSocket Communication and Real-Time Browser Streaming
+
+Continue the existing Milestones 1–7.1 implementation.
+
+Inspect the existing repository before implementing new functionality. Reuse the existing FastAPI application, application service container, internal event bus, task manager, agent orchestrator, continuous observation service, latest-frame buffer, persistent browser runtime and CDP client.
+
+Do not rewrite existing working components.
+
+Do not implement Angular frontend functionality yet.
+
+## 1. Existing implementation status
+
+The current implementation includes:
+
+- Direct CDP browser communication.
+- Persistent Microsoft Edge runtime.
+- Isolated browser contexts.
+- Continuous CDP screencast capture.
+- Bounded frame buffers.
+- OpenCV-based image processing.
+- Vision LLM integration.
+- Autonomous execution engine.
+- Authenticated FastAPI REST endpoints.
+- Internal asynchronous event bus.
+- Task lifecycle management.
+- Screenshot and evidence retrieval.
+- Performance metrics.
+
+Latest verification:
+
+- 102 regression tests passed.
+- Three tests skipped.
+- Real Edge mock-provider HTTP integration passed.
+- One real-provider HTTP task completed in 25.71 seconds with two actions and four inference requests.
+- A repeated task failed after exhausting its visual verification budget despite the test server recording the requested interactions.
+
+Known limitations:
+
+- Human assistance approval currently returns a conflict because the engine does not retain a safe resumable pending action.
+- Autonomous execution is restricted to explicitly authorized loopback test sites.
+- Task state is stored in memory.
+- The workspace denied access to `.env.example`.
+
+Preserve these restrictions. Do not bypass safety or verification mechanisms.
+
+## 2. Technology stack
+
+Continue using:
+
+- Python 3.14.
+- FastAPI.
+- Starlette WebSockets.
+- Uvicorn.
+- AsyncIO.
+- Pydantic.
+- HTTPX.
+- OpenCV.
+- NumPy.
+- Pillow.
+- Direct CDP WebSocket communication.
+- Microsoft Edge.
+- Existing Terra Responses-style vision API adapter.
+
+Use native WebSocket communication.
+
+Do not introduce:
+
+- Socket.IO.
+- Redis Pub/Sub.
+- Kafka.
+- RabbitMQ.
+- Selenium.
+- Playwright.
+- Puppeteer.
+- WebDriver.
+- PyAutoGUI.
+- WebRTC.
+
+Do not introduce additional infrastructure unless technically necessary.
+
+## 3. Communication architecture
+
+Implement two independent WebSocket channels.
+
+```text
+Frontend
+    |
+    |-- REST API
+    |      Task creation
+    |      Pause, resume and cancel
+    |      Results and evidence
+    |
+    |-- Event WebSocket
+    |      Task state
+    |      Agent activity
+    |      Verification events
+    |      Assistance requests
+    |      Performance metrics
+    |
+    |-- Frame WebSocket
+           Binary browser images
+           Live viewport preview
+```
+
+Separate browser frame streaming from structured execution events.
+
+A slow browser-preview consumer must not delay task lifecycle events or autonomous execution.
+
+## 4. Suggested project structure
+
+```text
+backend/
+    app/
+        api/
+            routers/
+                websocket_events.py
+                websocket_frames.py
+                websocket_auth.py
+
+        streaming/
+            connection_manager.py
+            event_stream_service.py
+            frame_stream_service.py
+            stream_models.py
+            stream_protocol.py
+            stream_metrics.py
+            stream_security.py
+
+        events/
+            existing event bus
+
+        browser/
+            existing observation service
+
+        core/
+            existing service container
+            existing lifespan management
+
+    tests/
+        test_websocket_auth.py
+        test_websocket_events.py
+        test_websocket_frames.py
+        test_stream_backpressure.py
+        test_stream_reconnection.py
+        test_stream_cleanup.py
+        test_stream_integration.py
+
+    demo_streaming.py
+```
+
+Adapt the structure to the actual repository.
+
+Avoid duplicate service implementations.
+
+## 5. WebSocket endpoints
+
+Implement:
+
+```text
+WS /api/v1/ws/tasks/{task_id}/events
+
+WS /api/v1/ws/tasks/{task_id}/frames
+```
+
+The event endpoint transmits structured JSON messages.
+
+The frame endpoint transmits binary image messages and limited JSON control messages.
+
+Each connection must be associated with a specific authorized task.
+
+Do not expose the raw browser debugging WebSocket to clients.
+
+## 6. WebSocket authentication
+
+Browser-native WebSocket clients cannot attach arbitrary Authorization headers in the same manner as ordinary HTTP clients.
+
+Implement short-lived, task-scoped WebSocket authentication tickets.
+
+Create an authenticated REST endpoint:
+
+```http
+POST /api/v1/tasks/{task_id}/stream-ticket
+```
+
+Example request:
+
+```json
+{
+  "channel": "frames"
+}
+```
+
+Example response:
+
+```json
+{
+  "ticket": "opaque-single-use-ticket",
+  "expires_in_seconds": 30
+}
+```
+
+Support separate tickets for event and frame channels.
+
+Requirements:
+
+- Cryptographically secure random tickets.
+- Single-use tickets.
+- Short expiration duration.
+- Task-specific authorization.
+- Channel-specific authorization.
+- Atomic ticket consumption.
+- Bounded ticket storage.
+- Expired ticket cleanup.
+
+The client connects using the ticket:
+
+```text
+ws://127.0.0.1:8000/api/v1/ws/tasks/{task_id}/frames?ticket=...
+```
+
+Prevent ticket values from appearing in access logs.
+
+Never expose the application API token or LLM provider API key in a WebSocket URL.
+
+Validate the WebSocket Origin header against explicitly configured allowed origins.
+
+Preserve existing local-access restrictions.
+
+Reject unauthorized connections before transmitting task information or screenshots.
+
+## 7. Connection manager
+
+Implement a centralized asynchronous WebSocket connection manager.
+
+Responsibilities:
+
+- Register connections.
+- Associate connections with task identifiers.
+- Track connection identifiers.
+- Track channel types.
+- Track connection timestamps.
+- Enforce connection limits.
+- Manage sender and receiver tasks.
+- Handle disconnections.
+- Close inactive connections.
+- Release subscriptions and resources.
+
+Conceptual interface:
+
+```python
+class ConnectionManager:
+
+    async def register(self, websocket, task_id, channel):
+        ...
+
+    async def unregister(self, connection_id):
+        ...
+
+    async def close_task_connections(self, task_id):
+        ...
+
+    async def shutdown(self):
+        ...
+```
+
+Use managed AsyncIO tasks.
+
+Do not create unmanaged background tasks.
+
+Ensure one failed client connection cannot terminate the autonomous agent.
+
+## 8. Structured event streaming
+
+Integrate the existing internal event bus with the event WebSocket.
+
+Support existing events, including:
+
+```text
+task.created
+task.started
+task.state_changed
+task.paused
+task.resumed
+task.cancelled
+task.completed
+task.failed
+
+agent.thinking
+agent.action_proposed
+agent.action_validated
+agent.action_rejected
+agent.action_started
+agent.action_completed
+agent.recovering
+
+verification.started
+verification.completed
+
+browser.started
+browser.context_created
+browser.context_disposed
+
+assistance.required
+assistance.resolved
+
+metrics.updated
+```
+
+Use a consistent versioned message envelope.
+
+Example:
+
+```json
+{
+  "protocol_version": 1,
+  "event_id": "event-uuid",
+  "sequence": 42,
+  "type": "agent.action_completed",
+  "task_id": "task-uuid",
+  "timestamp": "ISO-8601 timestamp",
+  "payload": {
+    "step": 3,
+    "action": "click",
+    "target": "Submit button",
+    "execution_status": "dispatched",
+    "duration_ms": 124
+  }
+}
+```
+
+Values above are illustrative.
+
+Populate actual execution data.
+
+Do not transmit:
+
+- Hidden model reasoning.
+- Raw provider requests.
+- Provider credentials.
+- Secret input values.
+- Internal CDP debugging endpoints.
+- Unsanitized exception traces.
+
+## 9. Initial task snapshot
+
+When an event WebSocket connects successfully, transmit an initial task snapshot.
+
+Include:
+
+- Current task status.
+- Current execution step.
+- Current action description.
+- Current observed URL, sanitized where necessary.
+- Task timestamps.
+- Current performance metrics.
+- Pending human assistance information.
+- Latest event sequence.
+- Available screenshot metadata.
+
+Example:
+
+```json
+{
+  "protocol_version": 1,
+  "type": "task.snapshot",
+  "task_id": "task-uuid",
+  "sequence": 42,
+  "payload": {
+    "status": "THINKING",
+    "executed_actions": 2,
+    "inference_requests": 3
+  }
+}
+```
+
+Ensure snapshot creation and event subscription do not introduce an event-loss race.
+
+The client must be able to reconstruct the current task state even when connecting after execution has started.
+
+## 10. Event replay and reconnection
+
+Support reconnection using the last successfully received event sequence.
+
+Example:
+
+```text
+WS /api/v1/ws/tasks/{task_id}/events?ticket=...&after_sequence=42
+```
+
+On reconnection:
+
+1. Authenticate using a new ticket.
+2. Subscribe to task events.
+3. Replay retained events after the supplied sequence.
+4. Continue transmitting live events.
+
+Prevent duplicates and ordering inconsistencies.
+
+If the requested sequence is no longer available, transmit:
+
+```json
+{
+  "type": "stream.resync_required",
+  "reason": "event_history_expired"
+}
+```
+
+Then provide an authoritative task snapshot and resume live events.
+
+Do not replay events belonging to another task.
+
+Do not replay browser image history through the event channel.
+
+## 11. Browser frame streaming architecture
+
+Reuse the existing continuous observation service.
+
+The existing browser observation flow is conceptually:
+
+```text
+Microsoft Edge
+    |
+Page.screencastFrame
+    |
+CDP receiver
+    |
+Immediate frame acknowledgement
+    |
+Bounded latest-frame buffer
+    |
+Image processing
+```
+
+Extend it to:
+
+```text
+Latest-frame buffer
+    |
+Frame streaming service
+    |
+Per-client latest-frame queue
+    |
+Binary WebSocket message
+    |
+Future Angular browser preview
+```
+
+Do not start a separate CDP screencast for every connected WebSocket client.
+
+Do not call `Page.captureScreenshot` for every outgoing preview frame.
+
+Do not make LLM inference requests to generate preview frames.
+
+Reuse existing observations.
+
+## 12. CDP screencast handling
+
+Preserve the existing implementation of:
+
+```text
+Page.startScreencast
+Page.screencastFrame
+Page.screencastFrameAck
+Page.stopScreencast
+```
+
+Acknowledge CDP frames promptly.
+
+Acknowledgement must not wait for:
+
+- Image decoding.
+- Image encoding.
+- WebSocket transmission.
+- Client acknowledgement.
+- LLM inference.
+- Evidence persistence.
+
+Ensure frame streaming cannot block the CDP receiver.
+
+Do not alter the existing coordinate-safe screenshot mechanism.
+
+Screencast preview frames remain read-only observations and must not be treated as coordinate-safe action references.
+
+## 13. Binary frame protocol
+
+Transmit browser images as binary WebSocket messages rather than Base64 JSON.
+
+Define a versioned binary packet format.
+
+Use the following initial protocol:
+
+```text
+Bytes 0–3:
+    Magic identifier: BFRM
+
+Byte 4:
+    Protocol version
+
+Bytes 5–8:
+    Metadata length, unsigned 32-bit big-endian
+
+Following bytes:
+    UTF-8 JSON metadata
+
+Remaining bytes:
+    Encoded image data
+```
+
+Example metadata:
+
+```json
+{
+  "task_id": "task-uuid",
+  "frame_id": 1042,
+  "timestamp_ms": 1798370000000,
+  "width": 1280,
+  "height": 720,
+  "format": "jpeg",
+  "source": "cdp_screencast",
+  "coordinate_safe": false
+}
+```
+
+Use Python's `struct` module or equivalent deterministic binary serialization.
+
+Validate:
+
+- Protocol version.
+- Metadata length.
+- Image length.
+- Maximum packet size.
+- Supported image format.
+- Frame dimensions.
+
+Do not send separate metadata and image messages that can become mismatched during concurrent transmission.
+
+Document the binary format so the future Angular client can decode it using ArrayBuffer, DataView and TextDecoder.
+
+## 14. Frame encoding
+
+Use JPEG as the default preview format.
+
+Support configurable:
+
+- JPEG quality.
+- Maximum preview width.
+- Maximum preview height.
+- Maximum streaming FPS.
+
+Preserve the original aspect ratio.
+
+Avoid unnecessary decoding and re-encoding when an existing screencast JPEG already satisfies the preview configuration.
+
+If resizing or encoding is required, perform expensive image processing outside the CDP receiver coroutine.
+
+Use bounded worker execution.
+
+Do not create an unlimited number of image-processing tasks.
+
+Preview compression must not modify the original screenshot used for LLM inference or evidence verification.
+
+## 15. Frame rate control
+
+Implement configurable frame rate limiting.
+
+Suggested initial configuration:
+
+```env
+STREAM_MAX_FPS=15
+STREAM_JPEG_QUALITY=70
+STREAM_MAX_WIDTH=1280
+STREAM_MAX_HEIGHT=720
+```
+
+These are initial defaults, not guaranteed measured performance.
+
+Use monotonic timestamps for frame scheduling.
+
+When the browser produces frames faster than the configured preview rate:
+
+- Keep the newest frame.
+- Drop intermediate preview frames.
+- Avoid accumulating stale frames.
+
+When the page is static, do not repeatedly transmit identical images unnecessarily.
+
+Send the latest available frame immediately after a new authorized connection where possible.
+
+## 16. Backpressure management
+
+Each frame subscriber must have a bounded latest-frame queue.
+
+Recommended queue capacity:
+
+```text
+1 frame per subscriber
+```
+
+When a new frame arrives and the queue is full:
+
+1. Remove the outdated pending frame.
+2. Replace it with the newest frame.
+3. Increment the dropped-frame counter.
+
+Do not block the browser observation service waiting for slow clients.
+
+Implement configurable WebSocket send timeouts.
+
+Disconnect persistently slow or unresponsive clients.
+
+For structured events, preserve important task lifecycle and assistance events through bounded history and explicit resynchronization.
+
+Do not silently discard terminal task events.
+
+## 17. Independent streaming and inference
+
+Browser preview streaming must continue while:
+
+- The LLM is generating an action.
+- The LLM is verifying an outcome.
+- The agent is waiting for visual stability.
+- The task is paused, if observation remains active.
+- The agent is waiting for human assistance.
+
+Do not couple frame publication to the LLM inference loop.
+
+Maintain separate asynchronous responsibilities:
+
+```text
+CDP receiver coroutine
+
+Observation processing worker
+
+Autonomous execution coroutine
+
+LLM HTTP request coroutine
+
+Event WebSocket sender
+
+Frame WebSocket sender
+```
+
+Preserve existing serialized browser input execution.
+
+Streaming must never introduce concurrent browser actions.
+
+## 18. Action visualization metadata
+
+Publish sanitized action information through the event WebSocket.
+
+Example:
+
+```json
+{
+  "type": "agent.action_started",
+  "payload": {
+    "action_id": "action-uuid",
+    "action": "click",
+    "target": "Login button",
+    "coordinates": {
+      "x": 640,
+      "y": 420
+    },
+    "reference_frame_id": 1042,
+    "reference_width": 1280,
+    "reference_height": 720
+  }
+}
+```
+
+Include coordinate information only when it is available and authorized.
+
+The future frontend will use this metadata for:
+
+- Click indicators.
+- Target highlighting.
+- Action labels.
+- Execution visualization.
+
+Do not permanently draw action indicators into the underlying browser screenshots.
+
+Do not alter screenshots sent to the vision model.
+
+Do not assume the current preview frame matches the action reference frame.
+
+The frontend must be able to distinguish historical action coordinates from current browser state.
+
+## 19. Heartbeat and connection health
+
+Implement application-level heartbeat messages where appropriate.
+
+Example:
+
+```json
+{
+  "type": "stream.ping",
+  "timestamp_ms": 1798370000000
+}
+```
+
+Client response:
+
+```json
+{
+  "type": "stream.pong"
+}
+```
+
+Use configurable heartbeat intervals and inactivity timeouts.
+
+Coordinate application heartbeats with Uvicorn's WebSocket transport-level ping and timeout configuration.
+
+Handle:
+
+- Normal client disconnection.
+- Abrupt connection loss.
+- Network interruption.
+- Unresponsive clients.
+- Send failures.
+- Task cancellation.
+- Browser termination.
+- Application shutdown.
+
+Ensure a disconnected viewer does not automatically cancel an active autonomous task.
+
+## 20. Task completion behavior
+
+When a task reaches a terminal state:
+
+- Publish the final task lifecycle event.
+- Publish final metrics.
+- Preserve the latest authorized final screenshot.
+- Stop task-specific browser frame production when the context is disposed.
+- Send a stream-ended control message.
+- Close or expire the connection after a configurable grace period.
+
+Example:
+
+```json
+{
+  "type": "stream.ended",
+  "reason": "task_completed",
+  "final_status": "COMPLETED"
+}
+```
+
+Do not report task success solely because streaming completed.
+
+Preserve existing verification status and failure semantics.
+
+## 21. Human assistance events
+
+Expose existing human assistance requests through the event stream.
+
+Include:
+
+- Assistance request identifier.
+- Reason.
+- Requested action.
+- Current task status.
+- Authorized screenshot reference.
+- Supported response options.
+
+The current implementation does not retain a safe resumable pending action.
+
+Do not claim that approval is supported when it is not.
+
+Expose an explicit capability indicator describing whether approval can resume the pending action.
+
+Do not implement an approval bypass.
+
+Do not introduce manual browser control through WebSockets in this milestone.
+
+## 22. Streaming metrics
+
+Implement per-task and per-connection metrics.
+
+Record:
+
+- CDP frames received.
+- CDP frames acknowledged.
+- Preview frames produced.
+- Preview frames transmitted.
+- Preview frames dropped.
+- Average encoded frame size.
+- Total transmitted bytes.
+- Average preview FPS.
+- Average frame processing duration.
+- Average WebSocket send duration.
+- Capture-to-send latency.
+- Connected event subscribers.
+- Connected frame subscribers.
+- Event replay count.
+- Event resynchronization count.
+- Slow-client disconnections.
+- Reconnection count.
+
+Use actual measurements.
+
+Distinguish server-side capture-to-send latency from client-observed latency.
+
+Do not claim end-to-end display latency unless measured at the receiving client.
+
+Extend the existing metrics API or create:
+
+```http
+GET /api/v1/tasks/{task_id}/stream-metrics
+```
+
+Do not emit metrics events for every frame.
+
+Use bounded periodic aggregation.
+
+## 23. Streaming security
+
+Browser screenshots may contain sensitive application information.
+
+Preserve existing screenshot privacy and authorization controls.
+
+Implement:
+
+- Task-scoped stream authorization.
+- Origin validation.
+- Connection limits.
+- Message size limits.
+- Short-lived authentication tickets.
+- Sensitive logging redaction.
+- Bounded incoming message rates.
+- Local-only access by default.
+
+Reject arbitrary client messages.
+
+The WebSocket channels must not accept:
+
+- Raw CDP commands.
+- JavaScript execution requests.
+- Shell commands.
+- Arbitrary browser navigation commands.
+- Unrestricted mouse or keyboard commands.
+
+Do not expose screenshots from unrelated browser contexts.
+
+Do not capture the entire operating system desktop.
+
+Stream only the authorized task's browser viewport.
+
+## 24. Configuration
+
+Extend existing configuration with:
+
+```env
+STREAMING_ENABLED=true
+
+STREAM_MAX_FPS=15
+STREAM_JPEG_QUALITY=70
+STREAM_MAX_WIDTH=1280
+STREAM_MAX_HEIGHT=720
+
+STREAM_FRAME_QUEUE_SIZE=1
+STREAM_EVENT_QUEUE_SIZE=256
+
+STREAM_MAX_CONNECTIONS_PER_TASK=4
+STREAM_MAX_PACKET_BYTES=4194304
+
+STREAM_HEARTBEAT_INTERVAL_SECONDS=15
+STREAM_IDLE_TIMEOUT_SECONDS=45
+STREAM_SEND_TIMEOUT_SECONDS=5
+
+STREAM_TICKET_TTL_SECONDS=30
+STREAM_TERMINAL_GRACE_SECONDS=10
+
+STREAM_METRICS_INTERVAL_SECONDS=2
+```
+
+Validate all configuration values.
+
+Preserve existing environment settings.
+
+Do not overwrite `.env`.
+
+Update `.env.example` only if workspace permissions allow it.
+
+Otherwise document the configuration in `backend/README.md`.
+
+## 25. Application lifecycle integration
+
+Integrate streaming services with the existing application service container.
+
+During startup:
+
+- Initialize the connection manager.
+- Initialize the ticket service.
+- Initialize event streaming.
+- Initialize frame streaming.
+- Initialize streaming metrics.
+
+During shutdown:
+
+1. Reject new streaming connections.
+2. Stop stream producers.
+3. Close active WebSocket connections.
+4. Cancel and await managed sender and receiver tasks.
+5. Unsubscribe event listeners.
+6. Clear frame queues.
+7. Release authentication tickets.
+8. Complete existing browser and provider cleanup.
+
+Prevent resource leaks and orphaned asynchronous tasks.
+
+## 26. Standalone streaming demonstration
+
+Create:
+
+```text
+backend/demo_streaming.py
+```
+
+Implement a Windows-compatible demonstration using a Python WebSocket client.
+
+The demonstration must:
+
+1. Connect to the running FastAPI backend.
+2. Authenticate through the existing REST API.
+3. Create an authorized local test task.
+4. Request separate event and frame tickets.
+5. Connect to both WebSocket channels.
+6. Receive and print structured agent events.
+7. Decode binary frame packets.
+8. Display received frames using an optional OpenCV preview window.
+9. Measure received FPS and transmitted bytes.
+10. Display task completion status.
+11. Close both connections cleanly.
+
+Support a headless demonstration mode that records frame statistics without opening an OpenCV window.
+
+Do not require Angular to validate streaming.
+
+Do not use screenshots of the operating system desktop.
+
+## 27. Unit testing
+
+Preserve the existing 102 passing regression tests.
+
+Add tests covering:
+
+- WebSocket ticket creation.
+- Ticket expiration.
+- Ticket reuse rejection.
+- Task-scoped authorization.
+- Channel-scoped authorization.
+- Origin validation.
+- Unauthorized connection rejection.
+- Connection registration and removal.
+- Initial task snapshot.
+- Event ordering.
+- Event replay.
+- Replay history expiration.
+- Snapshot resynchronization.
+- Binary packet encoding.
+- Binary packet decoding.
+- Invalid packet rejection.
+- Frame size validation.
+- Latest-frame replacement.
+- Frame rate limiting.
+- Slow-client handling.
+- Heartbeat timeout.
+- Client disconnection.
+- Terminal task event delivery.
+- Browser termination.
+- Application shutdown.
+- Sensitive information redaction.
+
+Use deterministic tests wherever possible.
+
+## 28. Real Edge integration testing
+
+Implement a controlled local website containing:
+
+- Static page content.
+- Animated content.
+- Clickable buttons.
+- Text inputs.
+- Scrolling content.
+- Temporary notifications.
+
+Run the real Microsoft Edge browser with the existing CDP infrastructure.
+
+Verify:
+
+- Actual browser frames arrive over WebSocket.
+- Browser interactions appear in streamed frames.
+- Animated content produces updated frames.
+- Frame streaming continues during delayed mock-provider inference.
+- Structured execution events arrive independently.
+- A slow frame subscriber does not block browser execution.
+- Disconnecting a viewer does not cancel the task.
+- Reconnecting restores the latest task state.
+- Separate task contexts cannot access each other's frames.
+- All streaming resources are released after task completion.
+
+Use independent test-server assertions to verify website outcomes.
+
+## 29. Real-provider streaming integration
+
+Implement a separately enabled real-provider integration test.
+
+The test must:
+
+1. Start FastAPI.
+2. Create a controlled local task through REST.
+3. Connect to the event WebSocket.
+4. Connect to the frame WebSocket.
+5. Receive browser frames while the vision API is processing requests.
+6. Observe actual model-generated browser actions.
+7. Receive action and verification events.
+8. Retrieve the final task result.
+9. Independently verify website interactions.
+10. Record streaming performance metrics.
+
+Do not modify existing provider configuration.
+
+Use bounded inference budgets.
+
+Do not report a failed visual verification as successful merely because the test server recorded the interactions.
+
+## 30. Performance benchmarking
+
+Measure streaming overhead using equivalent controlled tasks.
+
+Compare:
+
+- Streaming disabled.
+- Streaming enabled with one normal subscriber.
+- Streaming enabled with one deliberately slow subscriber.
+- Streaming enabled with multiple subscribers within configured limits.
+
+Record:
+
+- Total task execution duration.
+- Active execution duration.
+- Inference request count.
+- CDP acknowledgement latency.
+- Received browser FPS.
+- Transmitted preview FPS.
+- Dropped preview frames.
+- Average frame size.
+- Network throughput.
+- Memory usage where measurable.
+- Capture-to-send latency.
+- Client-observed latency where measurable.
+
+Verify that memory usage remains bounded.
+
+Do not guarantee a particular frame rate or latency.
+
+Do not claim statistically reliable performance improvements from a small sample.
+
+## 31. Documentation
+
+Update `backend/README.md` with:
+
+- WebSocket endpoint documentation.
+- Authentication ticket flow.
+- Event message schemas.
+- Binary frame protocol.
+- Reconnection behavior.
+- Heartbeat protocol.
+- Configuration settings.
+- Streaming metrics.
+- Startup instructions.
+- Standalone demonstration instructions.
+- Testing instructions.
+- Known limitations.
+
+Include the protocol details needed for implementing the Angular WebSocket client in Milestone 7.3.
+
+## 32. Acceptance criteria
+
+Milestone 7.2 is complete when:
+
+- Authenticated event WebSocket connections work.
+- Authenticated binary frame WebSocket connections work.
+- Real Edge browser frames are streamed successfully.
+- Browser streaming continues independently of LLM inference.
+- Structured task events are delivered in sequence.
+- Event replay and resynchronization work.
+- Slow subscribers do not block autonomous execution.
+- Frame queues remain bounded.
+- Browser context isolation is preserved.
+- Client disconnection does not cancel autonomous execution.
+- Streaming resources are cleaned up correctly.
+- Existing regression tests remain functional.
+- Real Edge integration tests pass.
+- At least one real-provider streaming integration is attempted and its actual outcome is reported.
+
+Implement actual working code.
+
+Do not leave core functionality as placeholders.
+
+Do not implement Angular, WebRTC, distributed execution, database persistence or unrestricted manual browser control.
+
+At the end, report:
+
+- Implemented WebSocket endpoints.
+- Authentication and authorization results.
+- Regression test results.
+- Real Edge integration results.
+- Real-provider integration results.
+- Average preview FPS.
+- Average frame size.
+- Capture-to-send latency.
+- Dropped frame counts.
+- Network throughput.
+- Streaming overhead.
+- Reconnection test results.
+- Resource cleanup results.
+- Remaining technical limitations.
