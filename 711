@@ -1,0 +1,101 @@
+Continue the existing implementation and simplify external website authorization for the local development version.
+
+## 1. Configurable URL allowlist
+
+Add an environment-based configuration:
+
+```env
+ALLOWED_URLS=http://localhost:8080,https://example.com,https://your-website.com
+```
+
+I will manually configure the URLs that the autonomous browser agent is permitted to access.
+
+Do not hardcode website URLs in the source code.
+
+Parse and validate the configured URLs at backend startup.
+
+## 2. Authorization
+
+- Validate the user-provided URL against the configured allowlist.
+- Match normalized origins, including scheme, hostname and port.
+- Allow navigation to different paths within an authorized origin.
+- Reject unauthorized origins.
+- Validate redirects, new tabs and popup navigation using the existing CDP mechanisms.
+- Reject unsupported URL schemes.
+- Do not automatically authorize subdomains.
+- Keep unauthorized browser targets unavailable to the autonomous agent.
+
+## 3. Local trusted development mode
+
+Introduce an explicit opt-in configuration for trusted local development:
+
+```env
+TRUSTED_LOCAL_BROWSER_MODE=true
+```
+
+In this mode, allow external website navigation based on the configured allowlist without requiring OS-level network containment.
+
+Keep this mode disabled by default.
+
+Clearly document that this mode provides navigation authorization only and does not guarantee network isolation, subresource containment or DNS rebinding protection.
+
+Preserve the existing fail-closed behavior for other execution modes.
+
+Do not install Docker, WSL or additional infrastructure.
+
+Do not modify Windows firewall settings.
+
+Do not disable browser sandboxing or HTTPS certificate validation.
+
+## 4. Browser execution
+
+Continue using the existing:
+
+- Microsoft Edge headed browser.
+- Direct CDP communication.
+- Screenshot-based vision API.
+- Continuous observation service.
+- Autonomous action execution.
+- Planning, recovery and verification budgets.
+- Final visual verification.
+
+Do not introduce Selenium, Playwright or Puppeteer.
+
+Do not send DOM content to the LLM.
+
+## 5. Frontend
+
+Keep the Angular frontend unchanged.
+
+The user should only need to enter:
+
+- Website URL.
+- Natural language instruction.
+
+Display a meaningful error when the URL is not authorized.
+
+Do not introduce an allowlist management interface. The allowlist will be managed manually through backend environment configuration.
+
+## 6. Verification
+
+Test the following:
+
+- Configured localhost URL is accepted.
+- Configured external URL is accepted.
+- Unconfigured URL is rejected.
+- Navigation within an authorized origin works.
+- Unauthorized top-level redirects are rejected.
+- Unauthorized new tabs cannot receive agent actions.
+- Real Edge navigation to an authorized external website works.
+- Real vision API can execute and verify a simple read-only external website task.
+- Existing backend and frontend regression tests pass.
+
+## 7. Documentation
+
+Update backend/README.md with the exact configuration variables and startup instructions.
+
+Preserve existing credentials and environment settings.
+
+Report actual test results and remaining limitations. Do not claim that the URL allowlist provides complete network containment.
+
+Focus only on enabling configurable external website execution for trusted local development. Do not implement additional features.
