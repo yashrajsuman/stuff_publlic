@@ -1,0 +1,161 @@
+# Milestone 7.4 — Authorized External Website Execution
+
+Continue the existing implementation without rewriting the browser engine, Angular frontend, CDP infrastructure or vision provider.
+
+Inspect the existing repository before making changes.
+
+## 1. External website support
+
+Extend the existing target authorization service to support explicitly authorized external websites.
+
+Implement configurable allowed origins through backend configuration.
+
+Support HTTP and HTTPS target URLs, subject to authorization policy.
+
+Validate initial navigation, redirects, new tabs and subsequent top-level navigation.
+
+Reject unauthorized origins, unsupported URL schemes and unintended access to private network resources.
+
+Preserve explicitly authorized localhost test-site support.
+
+Do not disable existing security controls or introduce unrestricted navigation.
+
+## 2. Browser execution
+
+Reuse the existing headed Microsoft Edge runtime, persistent CDP connection and isolated browser contexts.
+
+Ensure the actual browser window remains visible during execution.
+
+Support normal website interactions, including:
+
+- Navigation.
+- Clicking.
+- Typing.
+- Scrolling.
+- Dropdown selection.
+- Form interaction.
+- Page transitions.
+- Dynamic content.
+
+Continue using screenshot-based LLM inference and direct CDP action execution.
+
+Do not introduce Selenium, Playwright, Puppeteer or WebDriver.
+
+Do not provide DOM content or accessibility trees to the vision model.
+
+Preserve existing minimal local focus inspection where explicitly enabled.
+
+## 3. Inference budget management
+
+Investigate why the previous real-provider test exhausted its three-request inference budget before final verification.
+
+Implement separate configurable budgets for:
+
+- Action planning.
+- Recovery.
+- Final verification.
+
+Reserve sufficient inference capacity for final verification.
+
+Track both logical inference calls and actual HTTP attempts.
+
+Maintain an overall hard request limit and task timeout.
+
+Do not allow unlimited retries.
+
+Do not mark tasks successful solely because browser actions were dispatched.
+
+Distinguish budget exhaustion from an observed website failure.
+
+## 4. Dynamic website handling
+
+Improve observation handling for:
+
+- Delayed page rendering.
+- Loading indicators.
+- Dynamic content.
+- Notifications.
+- Single-page application transitions.
+- Temporary overlays.
+- Layout changes.
+
+Reuse existing continuous observation, bounded frame history and visual stability detection.
+
+Avoid unnecessary fixed-duration sleeps.
+
+Capture fresh coordinate-safe screenshots before executing actions when required.
+
+Reject stale actions when the relevant visual state changes.
+
+Do not assume visual stability guarantees that network activity has completed.
+
+## 5. Task verification
+
+Improve final visual verification using:
+
+- Original user instruction.
+- Explicit expected outcomes.
+- Relevant before-and-after screenshots.
+- Recent visual observations.
+- Sanitized executed-action history.
+
+Distinguish successful verification, observed failure and inconclusive verification.
+
+Do not claim hidden database or server state has been verified using screenshots alone.
+
+Avoid repeating potentially consequential actions merely because verification is inconclusive.
+
+## 6. Angular integration
+
+Keep the existing minimal Angular UI unchanged except where necessary for accurate error and status display.
+
+The main interface must continue to contain:
+
+- Website URL.
+- Natural language instruction.
+- Run Agent.
+- Cancel.
+- Task status and final result.
+
+Do not add browser previews, dashboards, charts or execution timelines.
+
+## 7. Testing
+
+Implement automated tests covering:
+
+- Authorized external origins.
+- Unauthorized external origins.
+- Redirect authorization.
+- New-tab authorization.
+- Unsupported URL schemes.
+- Inference-budget accounting.
+- Reserved verification budget.
+- Delayed website rendering.
+- Stale-action rejection.
+- Verification failure.
+- Inconclusive verification.
+- Browser resource cleanup.
+
+Perform real Edge integration tests.
+
+Perform bounded real-provider tests against existing local fixtures and explicitly authorized external test websites.
+
+Use read-only external workflows or safe synthetic test data.
+
+Do not bypass CAPTCHA, authentication challenges or human approval requirements.
+
+## 8. Acceptance criteria
+
+- Authorized external websites can be opened.
+- Unauthorized navigation is blocked.
+- Edge remains visible during execution.
+- The vision model can analyze external website screenshots.
+- Browser actions execute through direct CDP.
+- Final verification has a reserved inference budget.
+- Task execution remains bounded.
+- Angular continues to submit tasks correctly.
+- Existing backend and frontend regression tests pass.
+
+Report actual test results, inference request counts, execution duration, verification outcomes and remaining limitations.
+
+Do not fabricate successful outcomes or performance improvements.
