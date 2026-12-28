@@ -1,0 +1,238 @@
+# Milestone 7.4.4 — Action Validation, Runtime Error Diagnosis and Execution Recovery
+
+Continue the existing implementation without rewriting the architecture.
+
+The latest real external website task reached browser navigation, screenshot capture and vision inference but failed with:
+
+- Final status: FAILED
+- Execution error: RuntimeError
+- Vision HTTP attempts: 1
+- Rejected action proposals: 1
+- Executed actions: 0
+- Final verification: not executed
+
+Investigate and fix the actual execution failure.
+
+## 1. Root cause investigation
+
+Inspect the existing task execution evidence under backend/runs/, particularly the latest failed task.
+
+Inspect:
+
+- result.json
+- Action history
+- Observation metadata
+- Provider response parsing
+- Action validation
+- Coordinate mapping
+- Safety policy
+- Orchestrator
+- Task state machine
+- Recovery mechanism
+- CDP action executor
+
+Determine:
+
+- What action the model proposed.
+- Whether the provider response was successfully parsed.
+- Why the proposal was rejected.
+- Which component raised RuntimeError.
+- Whether the rejection triggered an invalid state transition.
+- Whether recovery was attempted.
+- Whether the failure involved disclaimer confirmation, coordinate mapping, stale observations or an invalid model response.
+
+Do not assume the root cause before inspecting the evidence.
+
+## 2. Structured execution errors
+
+Replace generic execution errors with meaningful typed exceptions or structured failure codes where appropriate.
+
+Distinguish:
+
+- INVALID_MODEL_RESPONSE
+- ACTION_VALIDATION_FAILED
+- COORDINATE_MAPPING_FAILED
+- STALE_OBSERVATION
+- ACTION_NOT_SUPPORTED
+- HUMAN_ASSISTANCE_REQUIRED
+- CDP_EXECUTION_FAILED
+- PROVIDER_REQUEST_FAILED
+- RECOVERY_BUDGET_EXHAUSTED
+- VERIFICATION_FAILED
+- UNEXPECTED_RUNTIME_ERROR
+
+Preserve sanitized exception messages, originating components and internal stack traces in backend diagnostics.
+
+Return user-friendly failure descriptions through the existing FastAPI result endpoints.
+
+Never expose credentials, tokens or sensitive provider payloads.
+
+## 3. Action rejection recovery
+
+A recoverable rejected action must not immediately terminate the entire task.
+
+Implement or correct the following recovery flow:
+
+1. Receive model action proposal.
+2. Validate the proposed action.
+3. If validation fails, classify the rejection.
+4. If recoverable, capture a fresh screenshot.
+5. Provide the sanitized rejection reason to the model.
+6. Request a corrected action.
+7. Validate the corrected action.
+8. Execute only if validation succeeds.
+9. Observe the resulting browser state.
+
+Use the existing bounded recovery and inference budgets.
+
+Prevent infinite retry loops and repeated identical invalid actions.
+
+Do not retry authorization failures or bypass human-assistance requirements.
+
+## 4. Human-assistance handling
+
+Inspect the current human-assistance policy.
+
+Distinguish ordinary website interactions from actions requiring explicit user confirmation.
+
+Ordinary interactions may include:
+
+- Opening navigation menus.
+- Clicking links.
+- Switching application tabs.
+- Closing informational popups.
+- Dismissing non-sensitive notifications.
+- Scrolling.
+- Inspecting visible application content.
+
+Do not classify every button containing OK, Continue or Confirm as automatically sensitive.
+
+Evaluate the visible context and consequences of the proposed action.
+
+Legal agreements, privacy consent, financial transactions, destructive operations and other consequential actions must retain appropriate confirmation requirements.
+
+If human assistance is required:
+
+- Pause autonomous execution safely.
+- Return HUMAN_ASSISTANCE_REQUIRED rather than RuntimeError.
+- Provide a meaningful reason.
+- Preserve the current browser state where possible.
+- Do not dispatch the pending action without appropriate authorization.
+
+If resumable human assistance is not implemented, report that limitation explicitly.
+
+## 5. Dynamic website observation
+
+Improve handling of websites that initially display:
+
+- Automatic login screens.
+- Loading indicators.
+- Authentication redirects.
+- Disclaimer dialogs.
+- Modal windows.
+- Delayed homepage rendering.
+- SPA navigation transitions.
+
+Use the existing observation service to obtain fresh screenshots.
+
+Do not interpret visual stability alone as proof that authentication or page loading completed.
+
+Use bounded waits and observation-based recovery.
+
+Do not repeatedly submit the same action while the website is transitioning.
+
+## 6. Visual testing instructions
+
+Ensure the existing vision provider can process instructions involving:
+
+- Identifying visible disclaimer dialogs.
+- Checking homepage alignment.
+- Detecting overlapping UI elements.
+- Detecting clipped text.
+- Detecting visible application error messages.
+- Identifying broken visual layouts.
+- Navigating between authorized application pages.
+
+For visual inspection tasks, support completion without unnecessary browser actions when the requested evidence is already visible.
+
+Report visual findings separately from execution status.
+
+Do not claim that backend functionality or hidden application state is correct based only on screenshots.
+
+## 7. Diagnostic logging
+
+Add structured diagnostics for:
+
+- Task ID.
+- Current execution stage.
+- Provider response parsing outcome.
+- Proposed action type.
+- Observation ID.
+- Coordinate validation outcome.
+- Action rejection reason.
+- Safety classification.
+- Recovery attempt number.
+- Remaining inference budget.
+- Exception type.
+- Final task outcome.
+
+Do not log sensitive field values or raw credentials.
+
+## 8. Real website verification
+
+Reuse the previously authorized external website and the configured real vision provider.
+
+First execute a simple read-only task:
+
+"Observe the current webpage and report its visible heading, any visible popup and any obvious visual alignment issues."
+
+Then execute a safe interaction task on the authorized application.
+
+Verify:
+
+- Browser navigation succeeds.
+- Screenshots are captured.
+- Vision inference succeeds.
+- Valid actions are accepted.
+- Recoverable invalid actions trigger bounded recovery.
+- Human-assistance requirements produce the correct status.
+- CDP dispatch occurs for valid interactions.
+- Final visual verification runs.
+- Angular displays the actual outcome and failure reason.
+
+Use the real provider, not only a mock provider.
+
+## 9. Regression tests
+
+Add tests for:
+
+- Invalid model response.
+- Rejected coordinates.
+- Stale observations.
+- Recoverable action rejection.
+- Repeated invalid proposals.
+- Human-assistance state transitions.
+- Runtime exceptions.
+- Recovery-budget exhaustion.
+- Read-only visual inspection requiring zero actions.
+- Successful external browser interaction.
+
+Run existing backend and frontend regression tests.
+
+## 10. Constraints
+
+- Preserve direct CDP communication.
+- Preserve screenshot-based vision inference.
+- Preserve the existing vision API adapter.
+- Preserve the configurable ALLOWED_URLS.
+- Preserve trusted local browser mode.
+- Preserve existing security controls.
+- Keep the Angular interface minimal.
+- Do not introduce Selenium, Playwright, Puppeteer or PyAutoGUI.
+- Do not introduce Docker or WSL.
+- Do not disable action validation.
+- Do not implement unrelated features.
+
+Report the exact root cause, modified files, regression test results, real-provider execution results and remaining limitations.
+
+Do not mark the milestone complete unless the original failure is explained and the corrected execution path is demonstrated.
