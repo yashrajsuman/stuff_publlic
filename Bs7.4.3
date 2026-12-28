@@ -1,0 +1,220 @@
+# Milestone 7.4.3 — Robust Screenshot-to-Browser Coordinate Mapping
+
+Continue the existing implementation.
+
+The configurable URL allowlist and trusted local browser mode are implemented. External HTTPS navigation succeeds, but the real-provider external test fails before inference because the coordinate-safety check rejects a scrollbar/viewport geometry mismatch.
+
+Focus exclusively on resolving screenshot capture and coordinate mapping for real websites.
+
+## 1. Root cause investigation
+
+Inspect the existing:
+
+- Screenshot service.
+- Coordinate mapper.
+- Action executor.
+- Observation service.
+- Browser session manager.
+- CDP client.
+
+Reproduce the failure on an authorized external HTTPS website.
+
+Capture diagnostic values for:
+
+- Actual decoded screenshot width and height.
+- CSS layout viewport dimensions.
+- CSS visual viewport dimensions.
+- Visual viewport offsets and scale.
+- Device pixel ratio.
+- Browser zoom.
+- Document scroll position.
+- Scrollbar dimensions and coverage.
+- Screenshot capture parameters.
+- Image resizing performed before inference.
+
+Use CDP Page.getLayoutMetrics and minimal browser geometry inspection where necessary.
+
+Identify the exact mismatch before changing the mapping implementation.
+
+## 2. Screenshot capture
+
+Improve the existing screenshot service using CDP Page.captureScreenshot.
+
+Ensure screenshots represent the current visible browser viewport.
+
+Handle:
+
+- Vertical and horizontal scrollbars.
+- Overlay scrollbars.
+- Different device pixel ratios.
+- Windows display scaling.
+- Browser zoom.
+- Different viewport sizes.
+- Scrolled documents.
+- Responsive websites.
+
+Do not assume screenshot dimensions always equal CSS viewport dimensions.
+
+Do not capture the entire document for coordinate-based interaction.
+
+Associate every screenshot with its capture-time geometry metadata and unique observation ID.
+
+## 3. Coordinate transformation
+
+Implement an explicit coordinate transformation pipeline:
+
+Model output coordinates → Model input image coordinates → Original screenshot coordinates → CSS viewport coordinates → CDP input coordinates.
+
+Support:
+
+- Original-resolution images.
+- Resized inference images.
+- Normalized model coordinates where supported by the existing provider contract.
+- Different horizontal and vertical scaling factors when justified by measured geometry.
+
+Do not guess the coordinate format returned by the model.
+
+Preserve aspect ratio during image resizing wherever possible.
+
+Account for scrollbar coverage, visual viewport offsets and device scaling using measured geometry.
+
+Do not add document scroll offsets to viewport-relative coordinates unless the specific coordinate transformation requires them.
+
+Reject coordinates outside the valid interactive viewport.
+
+## 4. Screenshot metadata
+
+Extend the existing typed screenshot or observation model as necessary to retain:
+
+- Observation ID.
+- Capture timestamp.
+- Original image dimensions.
+- Inference image dimensions.
+- CSS viewport dimensions.
+- Visual viewport offsets.
+- Visual viewport scale.
+- Device pixel ratio.
+- Document scroll position.
+- Browser target ID.
+- Navigation generation.
+- Coordinate transformation metadata.
+
+Keep image data and geometry metadata synchronized.
+
+## 5. Stale observation handling
+
+Before executing a coordinate-based action, confirm that the relevant browser geometry still matches the observation used for inference.
+
+Invalidate or refresh observations when:
+
+- The viewport is resized.
+- Browser zoom changes.
+- The document scrolls.
+- Navigation occurs.
+- The browser target changes.
+- Relevant page content changes.
+
+If mapping becomes invalid, capture a fresh screenshot and request a new model decision within the existing bounded inference budget.
+
+Do not blindly execute stale coordinates.
+
+## 6. Action executor integration
+
+Integrate the corrected coordinate mapper with existing CDP actions:
+
+- Click.
+- Double-click.
+- Right-click.
+- Hover.
+- Drag.
+- Scroll.
+- Compound click-and-type.
+
+Continue using Input.dispatchMouseEvent and existing keyboard execution mechanisms.
+
+Preserve focus validation for compound typing.
+
+Do not use DOM selectors to locate interaction targets.
+
+The vision model must continue identifying targets from screenshots.
+
+Minimal browser geometry inspection is permitted for coordinate transformation and safety validation only.
+
+## 7. Regression testing
+
+Create controlled browser fixtures covering:
+
+- Pages without scrollbars.
+- Pages with vertical scrollbars.
+- Pages with horizontal scrollbars.
+- Pages with both scrollbars.
+- Scrolled pages.
+- Fixed-position elements.
+- Responsive layouts.
+- Different viewport sizes.
+- Device pixel ratios of 1, 1.25, 1.5 and 2 where supported.
+- Browser zoom levels of 80%, 100%, 125% and 150% where supported.
+- Resized inference images.
+- Stale screenshot rejection.
+- Out-of-bounds coordinate rejection.
+
+Independently confirm that the intended elements receive the dispatched actions.
+
+Do not treat successful CDP command dispatch as proof of correct targeting.
+
+## 8. Real external website verification
+
+Use an explicitly authorized HTTPS website from ALLOWED_URLS.
+
+Execute a safe, read-only browser task using the configured real vision provider.
+
+Verify that:
+
+- Edge navigates successfully.
+- Screenshot capture succeeds.
+- Geometry metadata is valid.
+- The screenshot reaches the real vision API.
+- Model-generated coordinates are transformed correctly.
+- CDP executes the intended action.
+- The resulting page state is visually verified.
+- Angular displays the correct task outcome.
+
+Do not automatically expand the configured URL allowlist.
+
+If the website redirects to an unauthorized origin, report the destination and let the user authorize it manually.
+
+## 9. Diagnostics
+
+Record:
+
+- Screenshot dimensions.
+- Viewport dimensions.
+- Coordinate transformation factors.
+- Original model coordinates.
+- Final CDP coordinates.
+- Geometry mismatch reasons.
+- Screenshot capture duration.
+- Inference duration.
+- Action execution duration.
+- Final verification outcome.
+
+Do not log credentials, authentication tokens or sensitive screenshot content.
+
+## 10. Constraints
+
+- Preserve the existing Angular UI.
+- Preserve the configurable URL allowlist.
+- Preserve trusted local browser mode.
+- Preserve direct CDP communication.
+- Preserve image-only visual inference.
+- Do not introduce Selenium, Playwright, Puppeteer or PyAutoGUI.
+- Do not disable coordinate-safety checks.
+- Do not disable browser sandboxing.
+- Do not rewrite the existing autonomous engine.
+- Do not implement unrelated features.
+
+Run all existing regression tests.
+
+Report the exact root cause, coordinate transformation approach, modified files, regression results, real external provider outcome and remaining limitations.
+
+Do not mark the milestone complete unless real external screenshot-based action execution and visual verification succeed.
