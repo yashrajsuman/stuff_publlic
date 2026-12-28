@@ -1,0 +1,161 @@
+# Milestone 7.3.1 — Debug Task Execution and Frontend Integration
+
+Investigate and fix the existing Angular and FastAPI task execution lifecycle before proceeding to further milestones.
+
+The current backend logs show:
+
+- GET requests for previous task IDs returning 404 Not Found.
+- Initial POST /api/v1/tasks returning 401 Unauthorized.
+- Subsequent POST /api/v1/tasks returning 202 Accepted.
+- Task status polling returning 200 OK.
+- Multiple GET /api/v1/tasks/{task_id}/result requests returning 409 Conflict.
+- The final result request returning 200 OK.
+- The user reports that task execution is failing.
+
+## 1. Root cause investigation
+
+Inspect the existing frontend and backend implementations.
+
+Trace the complete execution lifecycle:
+
+Angular → FastAPI → Task Manager → Browser Session → Observation Service → LLM Provider → Action Executor → Verification → Final Result.
+
+Identify the actual reason for task failure using backend logs, task state, result payload and execution evidence.
+
+Do not assume HTTP 200 indicates successful autonomous execution.
+
+## 2. Fix task lifecycle
+
+Inspect the backend task state machine.
+
+Ensure that:
+
+- Task creation returns a valid task ID.
+- Task state transitions are consistent.
+- Final results are available when the backend indicates result readiness.
+- Terminal status and final result publication are coordinated.
+- Exceptions produce meaningful failure reasons.
+- Background execution exceptions are captured and logged.
+
+Investigate possible race conditions between terminal state publication and final result availability.
+
+## 3. Fix Angular polling
+
+Inspect the existing task polling implementation.
+
+Ensure that:
+
+- Task status is polled without overlapping requests.
+- Result retrieval occurs only when appropriate.
+- Temporary 409 responses are handled using bounded retries.
+- Polling stops after completion, cancellation or unrecoverable failure.
+- Stale task IDs are cleared when the backend no longer recognizes them.
+- Old task polling does not interfere with newly created tasks.
+- Authentication errors are handled correctly.
+
+Do not suppress genuine backend errors.
+
+## 4. Investigate actual agent execution
+
+Verify each stage independently:
+
+- Edge browser initialization.
+- Target URL authorization.
+- Browser navigation.
+- Screenshot capture.
+- Vision API connectivity.
+- Vision API response parsing.
+- Coordinate mapping.
+- CDP action dispatch.
+- Post-action observation.
+- Final verification.
+
+Identify exactly which stage fails during a real task.
+
+Check whether the target URL is rejected by the existing loopback-only authorization policy.
+
+## 5. Inference budget
+
+Inspect the configured inference budget.
+
+Ensure sufficient capacity for action planning, recovery and final verification.
+
+Reserve verification capacity within the overall bounded request budget.
+
+Do not disable verification or introduce unlimited retries.
+
+Distinguish inference-budget exhaustion from actual website failure.
+
+## 6. Backend logging
+
+Add structured diagnostic logging for:
+
+- Task ID.
+- Task state transitions.
+- Browser initialization.
+- Navigation outcome.
+- Screenshot capture.
+- LLM request duration.
+- LLM response validation.
+- Proposed action.
+- Action execution outcome.
+- Remaining inference budget.
+- Verification outcome.
+- Final failure reason.
+
+Do not log API keys, authentication tokens, passwords or sensitive provider payloads.
+
+## 7. Frontend error display
+
+Keep the Angular interface minimal.
+
+Display the actual backend failure reason instead of a generic Failed message.
+
+Distinguish:
+
+- Browser startup failure.
+- Unauthorized target URL.
+- Vision API failure.
+- Invalid model response.
+- Action execution failure.
+- Inference-budget exhaustion.
+- Verification failure.
+- Task timeout.
+- Human assistance required.
+
+Do not add dashboards, charts or browser previews.
+
+## 8. Real end-to-end verification
+
+Run the existing FastAPI backend and Angular frontend.
+
+Use the configured real vision provider and an authorized local test website.
+
+Submit an actual task through Angular.
+
+Verify that:
+
+- Edge opens visibly in a separate window.
+- The website loads.
+- Screenshots are captured.
+- The real vision API is called.
+- Model-generated actions are executed.
+- The expected website outcome is independently confirmed.
+- Final visual verification completes.
+- Angular displays the correct final result.
+
+Run existing frontend and backend regression tests.
+
+Do not use mock-provider success as a substitute for real-provider verification.
+
+## 9. Constraints
+
+- Do not rewrite the existing architecture.
+- Do not introduce Selenium, Playwright or Puppeteer.
+- Preserve direct CDP communication.
+- Preserve screenshot-based model inference.
+- Preserve existing authentication and authorization restrictions.
+- Do not proceed to Milestone 7.4.
+- Do not fabricate test results.
+
+At the end, report the exact root cause, modified files, real-provider execution outcome, inference request count, final verification result and remaining limitations.
