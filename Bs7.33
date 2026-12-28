@@ -1,0 +1,352 @@
+# Milestone 7.3 — Minimal Angular Frontend
+
+Continue the existing Milestones 1–7.2 implementation by creating a minimal Angular frontend for submitting natural language instructions to the autonomous browser agent.
+
+Inspect the existing repository and actual backend API contracts before implementation.
+
+Reuse all existing backend functionality. Do not rewrite the browser engine, CDP infrastructure, vision provider, autonomous execution loop or WebSocket streaming services.
+
+## 1. Technology stack
+
+Use:
+
+- Angular with a stable version compatible with the installed Node.js version.
+- TypeScript with strict typing.
+- Angular standalone components.
+- Angular HttpClient.
+- Angular Signals.
+- Reactive Forms.
+- SCSS.
+
+Avoid unnecessary third-party UI libraries and state management frameworks.
+
+## 2. User interface
+
+Create a single-page, clean and minimal interface containing:
+
+- Application title: Browser Agent.
+- Backend connection indicator.
+- Website URL input.
+- Multiline natural language instruction input.
+- Run Agent button.
+- Cancel button, visible only during an active task.
+- Current task status.
+- Minimal final result or error message.
+
+Use a centered layout with sufficient whitespace, subtle borders, neutral colors and responsive styling.
+
+Do not implement:
+
+- Embedded browser preview.
+- Browser frame rendering.
+- Canvas rendering.
+- Binary frame decoding.
+- Execution timeline.
+- Performance dashboard.
+- Charts.
+- Sidebar.
+- Task history.
+- Advanced configuration panels.
+- Multiple application pages.
+
+The user will observe the actual Microsoft Edge browser in its separate window.
+
+## 3. Project structure
+
+Create a minimal frontend structure:
+
+```text
+frontend/
+    src/
+        app/
+            core/
+                models/
+                    task.model.ts
+                services/
+                    task-api.service.ts
+                    auth.service.ts
+                interceptors/
+                    auth.interceptor.ts
+
+            app.component.ts
+            app.component.html
+            app.component.scss
+            app.config.ts
+
+        environments/
+            environment.ts
+```
+
+Adapt the structure to the selected Angular version.
+
+Avoid unnecessary architectural complexity.
+
+## 4. Backend integration
+
+Integrate the existing FastAPI endpoints.
+
+Inspect the actual backend routes and schemas before implementing requests.
+
+Expected endpoints:
+
+```http
+GET /api/v1/health/live
+GET /api/v1/health/ready
+
+POST /api/v1/tasks
+GET /api/v1/tasks/{task_id}
+POST /api/v1/tasks/{task_id}/cancel
+GET /api/v1/tasks/{task_id}/result
+```
+
+Configure the backend base URL centrally.
+
+Default:
+
+```text
+http://127.0.0.1:8000/api/v1
+```
+
+Use typed request and response models.
+
+## 5. Task submission
+
+The user should only provide:
+
+- Website URL.
+- Natural language instruction.
+
+Automatically populate any other required task configuration using existing backend defaults.
+
+Example request:
+
+```json
+{
+  "url": "http://localhost:8080",
+  "instruction": "Open the login page and verify the login functionality.",
+  "browser": "edge",
+  "max_steps": 30,
+  "timeout_seconds": 300,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "execution_mode": "autonomous"
+}
+```
+
+Adapt this request to the actual backend schema.
+
+Do not expose these additional configuration fields in the UI.
+
+Validate the URL and instruction before submission.
+
+Prevent duplicate submissions while a task is active.
+
+## 6. Visible browser execution
+
+Ensure the existing browser runtime launches Microsoft Edge in headed mode.
+
+The browser must remain visible as a separate desktop window while the autonomous agent performs actions.
+
+Reuse the existing persistent browser runtime and isolated browser contexts where configured.
+
+Do not launch a second browser solely for visualization.
+
+Do not capture or display the operating system desktop.
+
+Do not embed the target website inside an iframe.
+
+Preserve existing browser cleanup and context isolation behavior.
+
+If headed mode is already supported, reuse it without unnecessary backend modifications.
+
+## 7. Task status monitoring
+
+After submitting a task:
+
+1. Receive the task identifier.
+2. Display the current task status.
+3. Monitor task execution through the existing REST status endpoint.
+4. Retrieve the final result when the task reaches a terminal state.
+
+Use bounded REST polling, initially once per second.
+
+Prevent overlapping polling requests.
+
+Stop polling when:
+
+- The task reaches a terminal state.
+- The component is destroyed.
+- Authentication becomes invalid.
+
+Do not connect to the binary-frame WebSocket.
+
+The existing event WebSocket is not required for this minimal frontend.
+
+Preserve both backend WebSocket implementations for future use.
+
+## 8. Task states
+
+Display concise, user-friendly status messages based on actual backend states.
+
+Examples:
+
+```text
+Ready
+Starting browser
+Running
+Analyzing screenshot
+Executing action
+Verifying result
+Human assistance required
+Completed
+Failed
+Cancelled
+```
+
+Map these messages to the actual backend state machine.
+
+Do not fabricate execution states or completion percentages.
+
+Do not report success merely because browser actions were dispatched.
+
+## 9. Cancellation
+
+Provide a Cancel button while a task is active.
+
+Use the existing task cancellation API.
+
+Disable repeated cancellation requests while cancellation is pending.
+
+Display the confirmed backend state rather than assuming cancellation succeeded.
+
+Do not terminate unrelated Edge browser processes.
+
+## 10. Authentication
+
+Preserve existing backend authentication.
+
+If an application API token is required, provide a minimal connection dialog for entering it.
+
+Store the token in memory.
+
+Use an Angular HTTP interceptor to attach the token only to authorized backend requests.
+
+Do not:
+
+- Hardcode authentication tokens.
+- Expose the LLM provider API key.
+- Store credentials in localStorage.
+- Disable backend authentication.
+- Log sensitive request headers.
+
+Keep authentication separate from the main task submission form.
+
+## 11. Existing safety restrictions
+
+Preserve the existing backend restrictions.
+
+Autonomous execution currently supports explicitly authorized local test websites.
+
+Display a concise error when an unsupported target is submitted.
+
+Do not remove URL authorization restrictions.
+
+Human assistance approval is currently non-resumable. If assistance is required, display the actual backend status and allow cancellation where supported.
+
+Do not automatically approve restricted actions.
+
+Do not weaken visual verification.
+
+## 12. Error handling
+
+Handle:
+
+- Backend unavailable.
+- Invalid authentication.
+- Invalid URL.
+- Empty instruction.
+- Unauthorized target website.
+- Task already running.
+- Browser initialization failure.
+- Task execution failure.
+- Verification failure.
+
+Display concise error messages without exposing stack traces or credentials.
+
+## 13. Testing
+
+Implement frontend tests for:
+
+- URL validation.
+- Instruction validation.
+- Task request serialization.
+- Authentication interceptor.
+- Duplicate submission prevention.
+- Task status polling.
+- Terminal state handling.
+- Task cancellation.
+- Error handling.
+- Polling cleanup.
+
+Verify integration using the existing local test website and real Microsoft Edge.
+
+Perform a separate bounded real-provider test using the existing vision API configuration.
+
+Confirm that:
+
+- The user can enter a URL and instruction.
+- Angular submits the task successfully.
+- Edge opens visibly in a separate window.
+- The agent performs actual browser actions.
+- Angular displays the actual task status.
+- The final result is retrieved correctly.
+
+Do not fabricate test results.
+
+## 14. Startup
+
+Provide Windows-compatible startup commands.
+
+Backend:
+
+```powershell
+cd backend
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Frontend:
+
+```powershell
+cd frontend
+npm install
+npm start
+```
+
+Expected frontend URL:
+
+```text
+http://localhost:4200
+```
+
+Preserve existing backend configuration and environment files.
+
+## 15. Acceptance criteria
+
+- Angular application starts successfully.
+- Production build succeeds.
+- UI contains a URL input and instruction input.
+- Run Agent submits a real backend task.
+- Microsoft Edge is visible in a separate window.
+- The autonomous agent executes the instruction.
+- Actual task status is displayed.
+- Cancellation works where supported.
+- Final execution result is displayed.
+- Existing backend regression tests remain functional.
+
+Keep the implementation minimal.
+
+Do not add features outside this scope.
+
+At the end, report the implemented components, frontend build results, integration test results and remaining technical limitations.
