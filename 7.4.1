@@ -1,0 +1,223 @@
+# Milestone 7.4.1 — Browser Network Containment and External Website Support
+
+Continue the existing implementation and complete the external website execution functionality left incomplete in Milestone 7.4.
+
+Inspect the existing repository, browser runtime, CDP client, navigation service, authorization policy and Windows execution environment before implementation.
+
+Do not rewrite existing working components.
+
+## 1. Technology constraints
+
+Continue using:
+
+- Python and AsyncIO.
+- FastAPI.
+- Microsoft Edge in headed mode.
+- Direct Chrome DevTools Protocol.
+- Existing image-based vision API.
+- Existing autonomous execution engine.
+- Existing minimal Angular frontend.
+
+Do not introduce Selenium, Playwright, Puppeteer or WebDriver.
+
+Do not send DOM content or accessibility trees to the vision model.
+
+## 2. Network containment architecture
+
+Implement a dedicated network authorization layer for browser traffic.
+
+Evaluate the available Windows-compatible network containment mechanisms, including:
+
+- Explicit HTTP/HTTPS forward proxy.
+- Operating-system-level outbound network restrictions.
+- Isolated browser execution environments.
+
+Prefer a solution that preserves the visible local Edge browser window.
+
+Do not treat browser proxy configuration alone as an enforceable security boundary.
+
+External execution must remain disabled unless direct network bypass is prevented and containment is independently verified.
+
+Do not silently modify system-wide firewall rules or require administrative privileges without documenting the requirement and obtaining user approval.
+
+## 3. Network proxy
+
+Where appropriate, implement or integrate a local forward proxy supporting:
+
+- HTTP forwarding.
+- HTTPS CONNECT tunneling.
+- Destination hostname validation.
+- Destination port validation.
+- DNS resolution.
+- Connection timeouts.
+- Bounded concurrent connections.
+- Resource cleanup.
+- Sanitized diagnostic logging.
+
+Preserve normal HTTPS certificate validation.
+
+Do not intercept or decrypt HTTPS traffic unnecessarily.
+
+Validate resolved destination addresses and connect to the validated address to prevent DNS rebinding between validation and connection establishment.
+
+## 4. Destination authorization
+
+Implement separate policies for:
+
+- Authorized top-level website origins.
+- Explicitly authorized subresource destinations.
+- Explicitly authorized local test fixtures.
+
+Block unauthorized destinations, including:
+
+- Loopback addresses outside explicitly permitted test fixtures.
+- Private IPv4 and IPv6 networks.
+- Link-local addresses.
+- Cloud metadata endpoints.
+- Reserved and non-global network addresses.
+- Unsupported protocols.
+- Unauthorized destination ports.
+
+Handle IPv4-mapped IPv6 addresses, hostname normalization and DNS resolution failures.
+
+Apply the policy to redirects, embedded resources, background requests and new browser targets.
+
+Do not automatically authorize every domain referenced by an authorized website.
+
+## 5. Browser runtime integration
+
+Integrate network containment with the existing Edge session manager and persistent browser runtime.
+
+Ensure:
+
+- Browser traffic uses the approved network boundary.
+- Unauthorized direct network connections are prevented.
+- Browser proxy bypass behavior is addressed.
+- Alternative network transports cannot bypass the policy.
+- New browser contexts inherit the network restrictions.
+- Browser startup fails closed when containment is unavailable.
+- Existing local test execution continues to work.
+
+Do not disable Chromium sandboxing or certificate validation.
+
+Do not expose the CDP debugging endpoint to external networks.
+
+## 6. CDP navigation enforcement
+
+Retain CDP-based navigation authorization as an additional application-level control.
+
+Handle:
+
+- Initial navigation.
+- HTTP redirects.
+- Same-document SPA navigation.
+- New tabs.
+- Popups.
+- Iframes.
+- Worker-related requests where supported.
+
+Use target discovery and attachment appropriately.
+
+Do not rely on CDP interception as the sole network security boundary.
+
+Ensure unauthorized targets cannot receive agent-generated actions.
+
+## 7. Configuration
+
+Add typed backend configuration for:
+
+- External execution enabled or disabled.
+- Authorized website origins.
+- Authorized resource destinations.
+- Network containment mode.
+- Proxy configuration.
+- Connection limits.
+- Network timeouts.
+
+External execution must remain disabled by default.
+
+Document the actual environment variable names in backend/README.md.
+
+Preserve existing environment files and provider credentials.
+
+## 8. Autonomous agent integration
+
+Reuse the existing execution pipeline:
+
+Screenshot capture → Vision inference → Action validation → CDP execution → Observation → Verification.
+
+Ensure navigation failures and blocked network requests produce meaningful task failure reasons.
+
+Do not repeatedly retry unauthorized destinations.
+
+Preserve existing planning, recovery and verification budgets.
+
+Do not weaken human-assistance requirements.
+
+## 9. Security verification
+
+Create controlled integration fixtures covering:
+
+- Authorized HTTP and HTTPS destinations.
+- Unauthorized destinations.
+- Redirects to unauthorized destinations.
+- Private-network requests.
+- DNS rebinding simulations.
+- New-tab first requests.
+- Embedded subresource requests.
+- JavaScript background requests.
+- Service-worker requests.
+- WebSocket connections.
+- Attempts to bypass the configured proxy.
+
+Independently verify that blocked destination servers did not receive requests.
+
+A CDP error or proxy rejection log alone is insufficient to establish containment.
+
+If reliable containment cannot be implemented in the current Windows environment, document the exact blocker and required infrastructure. Keep external execution disabled.
+
+## 10. External website integration
+
+Only after containment tests pass, perform a bounded real-provider test against an explicitly authorized public test website.
+
+Use safe, read-only instructions such as navigating between documentation pages and verifying visible headings.
+
+Measure:
+
+- Browser initialization duration.
+- Navigation duration.
+- Screenshot count.
+- Inference request count.
+- Executed action count.
+- Total execution duration.
+- Final visual verification outcome.
+
+Do not claim external website support based solely on mocked tests.
+
+## 11. Frontend
+
+Keep the existing Angular interface minimal and unchanged.
+
+Only update error messages where necessary to communicate:
+
+- Unauthorized website.
+- Network containment unavailable.
+- Blocked destination.
+- Navigation failure.
+
+Do not add dashboards, browser previews or additional configuration panels.
+
+## 12. Acceptance criteria
+
+- Existing local execution remains functional.
+- External execution is enabled only with verified network containment.
+- Authorized external websites can be navigated.
+- Unauthorized network requests are prevented.
+- Redirects and new tabs cannot bypass authorization.
+- Edge remains visible in a separate desktop window.
+- Real vision API execution is tested.
+- Existing backend and frontend regression tests pass.
+
+Report the implemented architecture, dependencies, required permissions, configuration, security test results, real-provider test results and remaining limitations.
+
+Do not fabricate test results or mark this milestone complete if external execution remains unverified.
